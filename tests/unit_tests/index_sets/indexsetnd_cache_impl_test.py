@@ -51,3 +51,18 @@ def test_tupleset_squeeze_index_groups(setNd_int_cmb3):
         },
     )
     assert setNd_int_cmb3.squeeze(0, 1) == IndexSetND(setNd_int_cmb3._index_groups[(0, 1)])
+
+
+def test_tupleset_append_and_insert_clear_index_groups():
+    ts = IndexSetND([(0, 0), (0, 1)])
+    assert ts.subset(0, '*') == [(0, 0), (0, 1)]
+    assert (0,) in ts._index_groups
+
+    ts.append((0, 2))
+    assert not ts._index_groups
+    assert ts.subset(0, '*') == [(0, 0), (0, 1), (0, 2)]
+    assert (0,) in ts._index_groups
+
+    ts.insert(0, (0, -1))
+    assert not ts._index_groups
+    assert ts.subset(0, '*') == [(0, -1), (0, 0), (0, 1), (0, 2)]

@@ -92,7 +92,7 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
 
     @staticmethod
     def _is_valid_value_type(value: ParamT) -> bool:
-        """Check if the type of a value is valid (either int or float) or not.
+        """Check if the type of a value is valid (either int or float, excluding bool) or not.
 
         Parameters
         ----------
@@ -102,7 +102,7 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
         -------
         bool
         """
-        return isinstance(value, int | float)
+        return isinstance(value, int | float) and not isinstance(value, bool)
 
     def __setitem__(self, key: ElemT, value: ParamT, /) -> None:
         # Set `self[key]` to `value`.
@@ -462,7 +462,7 @@ class ParamDict1D(
         """
         if df.empty:
             raise ValueError(f'{df.__class__.__name__} is empty')
-        s = df.set_index(key_col, drop=False)[value_col]
+        s = df[value_col].set_axis(df[key_col])
         k_name = key_name if key_name is not None else key_col
         v_name = value_name if value_name is not None else value_col
         return cls.from_series(s, key_name=k_name, value_name=v_name)
@@ -808,7 +808,7 @@ class ParamDictND(
         if value_name is None and series.name is not None:
             value_name = str(series.name)
         return ParamDictND(
-            dict(zip(series.index, series.to_dict().values(), strict=True)),
+            series.to_dict(),
             key_names=key_names,
             value_name=value_name,
         )
@@ -895,7 +895,9 @@ class ParamDictND(
                 '`key_cols` should contain at least two column names for ParamDictND; '
                 'use ParamDict1D.from_dataframe for a single key column'
             )
-        s = df.set_index(cols, drop=False)[value_col]
+        import pandas as pd
+
+        s = df[value_col].set_axis(pd.MultiIndex.from_frame(df[cols]))
         k_names = key_names if key_names is not None else list(map(str, cols))
         v_name = value_name if value_name is not None else value_col
         return cls.from_series(s, key_names=k_names, value_name=v_name)

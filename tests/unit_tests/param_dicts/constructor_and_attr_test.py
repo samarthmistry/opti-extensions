@@ -7,6 +7,7 @@
 from collections import abc
 from types import MappingProxyType
 
+import numpy as np
 import pytest
 
 from opti_extensions import ParamDict1D, ParamDictND
@@ -79,10 +80,16 @@ def test_paramdictNd_init_tuplelen_lt_2(input):
     'cls, input',
     [
         (ParamDict1D, {'A': 1, 'B': 'X'}),
+        (ParamDict1D, {'A': 1, 'B': True}),
+        (ParamDict1D, {'A': 1, 'B': False}),
+        (ParamDict1D, {'A': 1, 'B': np.bool_(True)}),
         (ParamDict1D, {'A': 1, 'B': (1, 2, 3)}),
         (ParamDict1D, {'A': 1, 'B': {1, 2, 3}}),
         (ParamDict1D, {'A': 1, 'B': [1, 2, 3]}),
         (ParamDictND, {(0, 'A'): 1, (1, 'B'): 'X'}),
+        (ParamDictND, {(0, 'A'): 1, (1, 'B'): True}),
+        (ParamDictND, {(0, 'A'): 1, (1, 'B'): False}),
+        (ParamDictND, {(0, 'A'): 1, (1, 'B'): np.bool_(False)}),
         (ParamDictND, {(0, 'A'): 1, (1, 'B'): (1, 2, 3)}),
         (ParamDictND, {(0, 'A'): 1, (1, 'B'): {1, 2, 3}}),
         (ParamDictND, {(0, 'A'): 1, (1, 'B'): [1, 2, 3]}),

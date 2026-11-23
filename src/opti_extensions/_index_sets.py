@@ -144,6 +144,99 @@ class IndexSetBase(MutableSequence[ElemT]):
             raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
         return unique
 
+    def _ensure_unique_element(self, elem: ElemT) -> None:
+        """Raise ValueError if `elem` is already present in ``_set``.
+
+        Parameters
+        ----------
+        elem : element
+
+        Raises
+        ------
+        ValueError
+            If the element is already present in the IndexSet.
+        """
+        if elem in self._set:
+            raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
+
+    def _add_unique_element(self, elem: ElemT) -> None:
+        """Add a validated unique `elem` to ``_set``.
+
+        Parameters
+        ----------
+        elem : element
+        """
+        self._set.add(elem)
+
+    def _intersection_list(self, *others: Iterable[object]) -> list[ElemT]:
+        """Return elements in ``self._list`` common to all ``others``, preserving order.
+
+        Parameters
+        ----------
+        *others : iterable
+            Iterables to intersect with.
+
+        Returns
+        -------
+        list
+            Elements present in both ``self`` and all ``others``, in ``self``'s order.
+        """
+        common = self._set.intersection(*others)
+        return [x for x in self._list if x in common]
+
+    def _difference_list(self, *others: Iterable[object]) -> list[ElemT]:
+        """Return elements in ``self._list`` not in any ``others``, preserving order.
+
+        Parameters
+        ----------
+        *others : iterable
+            Iterables whose elements should be excluded.
+
+        Returns
+        -------
+        list
+            Remaining elements in ``self``'s order.
+        """
+        remaining = self._set.difference(*others)
+        return [x for x in self._list if x in remaining]
+
+    def _union_list(self, *others: Iterable[Any]) -> list[Any]:
+        """Return unique elements from ``self._list`` followed by ``others``, preserving order.
+
+        Parameters
+        ----------
+        *others : iterable
+            Iterables whose elements should be appended if not already seen.
+
+        Returns
+        -------
+        list
+            Combined unique elements in first-seen order.
+        """
+        seen: dict[Any, None] = dict.fromkeys(self._list)
+        for other in others:
+            seen.update(dict.fromkeys(other))
+        return list(seen)
+
+    def _symmetric_difference_list(self, other: Iterable[Any]) -> list[Any]:
+        """Return elements in either ``self`` or ``other`` but not both, preserving order.
+
+        Parameters
+        ----------
+        other : iterable
+            Iterable to take symmetric difference with.
+
+        Returns
+        -------
+        list
+            Elements from ``self._list`` not in ``other``, followed by elements from ``other``
+            not in ``self``.
+        """
+        other_dict: dict[Any, None] = dict.fromkeys(other)
+        return [x for x in self._list if x not in other_dict] + [
+            x for x in other_dict if x not in self._set
+        ]
+
     def _validate_elements(self, elems: list[ElemT]) -> bool:
         """Validate all elements of a list.
 
@@ -337,16 +430,15 @@ class IndexSetBase(MutableSequence[ElemT]):
         try:
             match index:
                 case SupportsIndex():
-                    old_single = self._list[index]  # save old element
-                    self._remove_elements([old_single])
+                    old = [self._list[index]]  # save old element
                 case slice():
-                    old_multiple = self._list[index]  # save old elements
-                    self._remove_elements(old_multiple)
+                    old = self._list[index]  # save old elements
                 case _:
                     raise TypeError(
                         f'position indices must be integers or slices, not {type(index).__name__}'
                     )
             del self._list[index]
+            self._remove_elements(old)
         except IndexError:
             raise IndexError('position index out of range') from None
 
@@ -431,7 +523,8 @@ class IndexSetBase(MutableSequence[ElemT]):
         """
         new = [elem]
         if self._validate_elements(new):
-            self._set = self._ensure_no_duplicates(self._list + new)
+            self._ensure_unique_element(elem)
+            self._add_unique_element(elem)
             self._list.append(elem)
 
     @override
@@ -481,9 +574,9 @@ class IndexSetBase(MutableSequence[ElemT]):
             case SupportsIndex():
                 elems = [elem]
                 if self._validate_elements(elems):
-                    new_set = self._ensure_no_duplicates(self._list + elems)
+                    self._ensure_unique_element(elem)
                     self._list.insert(index, elem)
-                    self._set = new_set
+                    self._add_unique_element(elem)
             case _:
                 raise TypeError(f'position index must be an integer, not {type(index).__name__}')
 
@@ -899,7 +992,7 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         -------
         IndexSet1D
         """
-        return IndexSet1D(self._set.intersection(*others), name=self.name)
+        return IndexSet1D(self._intersection_list(*others), name=self.name)
 
     def union(self, *others: Iterable[Elem1DU]) -> IndexSet1D[Elem1DT | Elem1DU]:
         """Return a new IndexSet1D with elements from the IndexSet1D and all others.
@@ -920,7 +1013,7 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
             If any input in `others` is not iterable or introduces non-scalar element(s) (any
             iterable except string).
         """
-        return IndexSet1D(self._set.union(*others), name=self.name)
+        return IndexSet1D(self._union_list(*others), name=self.name)
 
     def difference(self, *others: Iterable[object]) -> IndexSet1D[Elem1DT]:
         """Return a new IndexSet1D with elements in the IndexSet1D that are not in the others.
@@ -935,7 +1028,7 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         -------
         IndexSet1D
         """
-        return IndexSet1D(self._set.difference(*others), name=self.name)
+        return IndexSet1D(self._difference_list(*others), name=self.name)
 
     def symmetric_difference(self, other: Iterable[Elem1DU]) -> IndexSet1D[Elem1DT | Elem1DU]:
         """Return a new IndexSet1D with elements in either the IndexSet1D or other but not both.
@@ -956,22 +1049,22 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
             If `other` is not iterable or introduces non-scalar element(s) (any iterable except
             string).
         """
-        return IndexSet1D(self._set.symmetric_difference(other), name=self.name)
+        return IndexSet1D(self._symmetric_difference_list(other), name=self.name)
 
     def __and__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT]:
         # Set operation `self & other` (intersection), if other is also of the same type.
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('&')
-        return IndexSet1D(self._set & other._set, name=self.name)
+        return IndexSet1D(self._intersection_list(other._set), name=self.name)
 
     def __iand__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT]:
         # In-place set operation `self &= other` (intersection), if other is also of the same type.
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('&=')
 
+        self._list = self._intersection_list(other._set)
         self._set &= other._set
-        self._list = list(self._set)
 
         return self
 
@@ -980,7 +1073,9 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('|')
-        return IndexSet1D(self._set | other._set, name=self.name)
+        return IndexSet1D(
+            self._list + [x for x in other._list if x not in self._set], name=self.name
+        )
 
     # mypy rejects invariant __ior__ when __or__ has a widening Elem1DU overload
     def __ior__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:  # type: ignore[misc]
@@ -988,8 +1083,8 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('|=')
 
+        self._list.extend(x for x in other._list if x not in self._set)
         self._set |= other._set
-        self._list = list(self._set)
 
         return self
 
@@ -998,15 +1093,15 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('-')
-        return IndexSet1D(self._set - other._set, name=self.name)
+        return IndexSet1D([x for x in self._list if x not in other._set], name=self.name)
 
     def __isub__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT]:
         # In-place set operation `self -= other` (difference), if other is also of the same type.
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('-=')
 
+        self._list = [x for x in self._list if x not in other._set]
         self._set -= other._set
-        self._list = list(self._set)
 
         return self
 
@@ -1015,7 +1110,11 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('^')
-        return IndexSet1D(self._set ^ other._set, name=self.name)
+        return IndexSet1D(
+            [x for x in self._list if x not in other._set]
+            + [x for x in other._list if x not in self._set],
+            name=self.name,
+        )
 
     # mypy rejects invariant __ixor__ when __xor__ has a widening Elem1DU overload
     def __ixor__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:  # type: ignore[misc]
@@ -1023,8 +1122,10 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         if not isinstance(other, IndexSet1D):
             self._raise_op_not_supported_err('^=')
 
+        self._list = [x for x in self._list if x not in other._set] + [
+            x for x in other._list if x not in self._set
+        ]
         self._set ^= other._set
-        self._list = list(self._set)
 
         return self
 
@@ -1571,14 +1672,12 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         """
         self._check_alltuples(elems)
 
-        if hasattr(self, '_tuplelen'):
-            if self._tuplelen != self._check_tuplelen(elems):
-                raise ValueError(
-                    'input introduced tuple element(s) of different length (should be '
-                    f'{self._tuplelen})'
-                )
-        else:
-            self._tuplelen = self._check_tuplelen(elems)
+        tuplelen = self._check_tuplelen(elems)
+        if hasattr(self, '_tuplelen') and self._tuplelen != tuplelen:
+            raise ValueError(
+                'input introduced tuple element(s) of different length (should be '
+                f'{self._tuplelen})'
+            )
 
         return True
 
@@ -1611,15 +1710,32 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
         if self._index_groups:  # is pouplated
             self._index_groups.clear()
+        self._tuplelen = len(elems[0])
 
         return unique
 
+    @override
+    def _add_unique_element(self, elem: ElemNDT) -> None:
+        """Add a validated unique `elem` to ``_set`` and clear index groups.
+
+        Parameters
+        ----------
+        elem : tuple
+            Element to add.
+        """
+        super()._add_unique_element(elem)
+        if self._index_groups:
+            self._index_groups.clear()
+        self._tuplelen = len(elem)
+
     def _reset_cache_and_tuplelen(self) -> None:
-        """Clear `_index_groups` cache and delete `_tuplelen` if the IndexSet is now empty."""
+        """Clear `_index_groups` cache and sync or delete `_tuplelen`."""
         if self._index_groups:  # is populated
             self._index_groups.clear()
 
-        if not self._list:  # is empty
+        if self._list:  # is populated
+            self._tuplelen = len(self._list[0])
+        else:
             try:
                 del self._tuplelen
             except AttributeError:
@@ -1711,7 +1827,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         -------
         IndexSetND
         """
-        return IndexSetND(self._set.intersection(*others), names=self.names)
+        return IndexSetND(self._intersection_list(*others), names=self.names)
 
     def union(self, *others: Iterable[Any]) -> IndexSetND[Any]:
         """Return a new IndexSetND with elements from the IndexSetND and all others.
@@ -1734,7 +1850,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
             If any input in `others` introduces tuple elements of different length or length less
             than 2.
         """
-        return IndexSetND(self._set.union(*others), names=self.names)
+        return IndexSetND(self._union_list(*others), names=self.names)
 
     def difference(self, *others: Iterable[object]) -> IndexSetND[ElemNDT]:
         """Return a new IndexSetND with elements in the IndexSetND that are not in the others.
@@ -1749,7 +1865,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         -------
         IndexSetND
         """
-        return IndexSetND(self._set.difference(*others), names=self.names)
+        return IndexSetND(self._difference_list(*others), names=self.names)
 
     def symmetric_difference(self, other: Iterable[Any]) -> IndexSetND[Any]:
         """Return a new IndexSetND with elements in either the IndexSetND or other but not both.
@@ -1771,7 +1887,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         ValueError
             If `other` introduces tuple elements of different length or length less than 2.
         """
-        return IndexSetND(self._set.symmetric_difference(other), names=self.names)
+        return IndexSetND(self._symmetric_difference_list(other), names=self.names)
 
     def __and__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # Set operation `self & other` (intersection), if other is also of the same type.
@@ -1779,21 +1895,21 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('&')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
-        return IndexSetND(self._set & other._set, names=self.names)
+        return IndexSetND([x for x in self._list if x in other._set], names=self.names)
 
     def __iand__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # In-place set operation `self &= other` (intersection), if other is also of the same type.
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('&=')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
+        self._list = [x for x in self._list if x in other._set]
         self._set &= other._set
-        self._list = list(self._set)
         self._reset_cache_and_tuplelen()
 
         return self
@@ -1804,21 +1920,23 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('|')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
-        return IndexSetND(self._set | other._set, names=self.names)
+        return IndexSetND(
+            self._list + [x for x in other._list if x not in self._set], names=self.names
+        )
 
     def __ior__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:  # type: ignore[misc]
         # In-place set operation `self |= other` (union), if other is also of the same type.
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('|=')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
+        self._list.extend(x for x in other._list if x not in self._set)
         self._set |= other._set
-        self._list = list(self._set)
         self._reset_cache_and_tuplelen()
 
         return self
@@ -1829,21 +1947,21 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('-')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
-        return IndexSetND(self._set - other._set, names=self.names)
+        return IndexSetND([x for x in self._list if x not in other._set], names=self.names)
 
     def __isub__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # In-place set operation `self -= other` (difference), if other is also of the same type.
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('-=')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
+        self._list = [x for x in self._list if x not in other._set]
         self._set -= other._set
-        self._list = list(self._set)
         self._reset_cache_and_tuplelen()
 
         return self
@@ -1854,21 +1972,27 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('^')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
-        return IndexSetND(self._set ^ other._set, names=self.names)
+        return IndexSetND(
+            [x for x in self._list if x not in other._set]
+            + [x for x in other._list if x not in self._set],
+            names=self.names,
+        )
 
     def __ixor__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:  # type: ignore[misc]
         # In-place set operation `self ^= other` (sym diff), if other is also of the same type.
         if not isinstance(other, IndexSetND):
             self._raise_op_not_supported_err('^=')
 
-        if other:  # is pouplated
+        if self and other:  # both populated
             self._validate_elements(other._list)
 
+        self._list = [x for x in self._list if x not in other._set] + [
+            x for x in other._list if x not in self._set
+        ]
         self._set ^= other._set
-        self._list = list(self._set)
         self._reset_cache_and_tuplelen()
 
         return self

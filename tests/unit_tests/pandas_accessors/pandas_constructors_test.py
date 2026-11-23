@@ -265,6 +265,13 @@ def test_paramdict1d_from_series_non_numeric_val_err():
         ParamDict1D.from_series(s)
 
 
+@pytest.mark.parametrize('dtype', ['bool', 'boolean'])
+def test_paramdict1d_from_series_bool_val_err(dtype):
+    s = pd.Series([True, False], index=['A', 'B'], dtype=dtype)
+    with pytest.raises(TypeError, match='values should be either int or float'):
+        ParamDict1D.from_series(s)
+
+
 # =============================================================================
 # ParamDict1D.from_dataframe
 # =============================================================================
@@ -315,6 +322,12 @@ def test_paramdict1d_from_dataframe_nonscalar_key_err():
 def test_paramdict1d_from_dataframe_non_numeric_val_err():
     df = pd.DataFrame({'PRODUCT': ['chair', 'desk'], 'UNITS': ['high', 'low']})
     with pytest.raises(TypeError):
+        ParamDict1D.from_dataframe(df, key_col='PRODUCT', value_col='UNITS')
+
+
+def test_paramdict1d_from_dataframe_bool_val_err():
+    df = pd.DataFrame({'PRODUCT': ['chair', 'desk'], 'UNITS': [True, False]})
+    with pytest.raises(TypeError, match='values should be either int or float'):
         ParamDict1D.from_dataframe(df, key_col='PRODUCT', value_col='UNITS')
 
 
@@ -378,6 +391,14 @@ def test_paramdictnd_from_series_single_level_key_err():
 def test_paramdictnd_from_series_non_numeric_val_err():
     mi = pd.MultiIndex.from_tuples([('A', 1), ('B', 2)])
     s = pd.Series(['x', 'y'], index=mi)
+    with pytest.raises(TypeError, match='values should be either int or float'):
+        ParamDictND.from_series(s)
+
+
+@pytest.mark.parametrize('dtype', ['bool', 'boolean'])
+def test_paramdictnd_from_series_bool_val_err(dtype):
+    mi = pd.MultiIndex.from_tuples([('A', 1), ('B', 2)])
+    s = pd.Series([True, False], index=mi, dtype=dtype)
     with pytest.raises(TypeError, match='values should be either int or float'):
         ParamDictND.from_series(s)
 
@@ -472,6 +493,18 @@ def test_paramdictnd_from_dataframe_non_numeric_val_err():
         }
     )
     with pytest.raises(TypeError):
+        ParamDictND.from_dataframe(df, key_cols=['ORI', 'DES'], value_col='DIST')
+
+
+def test_paramdictnd_from_dataframe_bool_val_err():
+    df = pd.DataFrame(
+        {
+            'ORI': ['Delhi', 'Seattle'],
+            'DES': ['Seattle', 'Tokyo'],
+            'DIST': [True, False],
+        }
+    )
+    with pytest.raises(TypeError, match='values should be either int or float'):
         ParamDictND.from_dataframe(df, key_cols=['ORI', 'DES'], value_col='DIST')
 
 

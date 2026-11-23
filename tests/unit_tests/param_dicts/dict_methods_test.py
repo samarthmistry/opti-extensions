@@ -168,7 +168,7 @@ def test_paramdict_setdefault_pass(request, input, key, default, expected):
 
 
 @pytest.mark.parametrize('_input', [('paramdict1d_pop3'), ('paramdictNd_pop3')])
-@pytest.mark.parametrize('default', ['1', int, [1, 2, 3], (1, 'A'), {1, 2}])
+@pytest.mark.parametrize('default', ['1', True, False, int, [1, 2, 3], (1, 'A'), {1, 2}])
 def test_paramdict_setdefault_value_typerr(request, _input, default):
     input = request.getfixturevalue(_input)
     with pytest.raises(TypeError):

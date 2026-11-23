@@ -205,3 +205,32 @@ def test_vardict_isinstance_mapping(model, add_vars_fn, add_vars_kwargs, indexse
     assert isinstance(v, abc.Mapping)
     assert not isinstance(v, abc.MutableMapping)
     assert list(v) == list(v.keys())
+
+
+def test_vardict_isolates_indexset_from_caller_mutation(model, add_vars_fn, add_vars_kwargs):
+    s1 = IndexSet1D(['C', 'A', 'B'], name='ORIG')
+    v1 = add_vars_fn(model, s1, **add_vars_kwargs)
+    s1.append('D')
+    s1.remove('A')
+    s1.sort()
+    s1.reverse()
+    s1.name = 'NEW'
+    assert list(v1._indexset) == ['C', 'A', 'B']
+    assert 'D' not in v1._indexset
+    assert v1._indexset.name == 'ORIG'
+
+    s2 = IndexSetND([('B', 0), ('A', 0), ('A', 1)], names=['X', 'Y'])
+    v2 = add_vars_fn(model, s2, **add_vars_kwargs)
+    s2.append(('B', 1))
+    s2.remove(('A', 0))
+    s2.sort()
+    s2.reverse()
+    assert s2._names is not None
+    s2._names.append('Z')
+    assert v2.subset_keys('A', '*') == [('A', 0), ('A', 1)]
+    assert len(v2.subset_values('B', '*')) == 1
+    assert v2._indexset.names == ['X', 'Y']
+    s2.names = ['P', 'Q']
+    assert v2._indexset.names == ['X', 'Y']
+    s2.clear()
+    assert list(v2._indexset) == [('B', 0), ('A', 0), ('A', 1)]

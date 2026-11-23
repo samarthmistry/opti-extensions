@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 
 from ._dict_mixins import DictBaseMixin, IndexSetT
@@ -97,5 +98,12 @@ class VarDictBase(DictBaseMixin[ElemT, VarT, IndexSetT]):
 
         self._data: dict[ElemT, VarT] = dict(var_dict)
         """Underlying dictionary of variable objects."""
-        self._indexset: IndexSetT = indexset
+        cloned = copy.copy(indexset)
+        cloned._list = indexset._list.copy()
+        cloned._set = indexset._set.copy()
+        if isinstance(cloned, IndexSetND):
+            cloned._index_groups = {}
+            if cloned._names is not None:
+                cloned._names = cloned._names.copy()
+        self._indexset: IndexSetT = cloned
         """Index-set of keys."""

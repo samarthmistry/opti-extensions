@@ -421,3 +421,18 @@ def test_set_clear_output_pass(request, _input, _expected):
     expected = request.getfixturevalue(_expected)
     input.clear()
     assert_sets_same(input, expected)
+
+
+def test_tupleset_empty_exception_atomicity():
+    s = IndexSetND()
+    with pytest.raises(TypeError), assert_not_mutated(s):
+        s.append(([1], [2]))
+    with pytest.raises(TypeError), assert_not_mutated(s):
+        s.insert(int, (1, 2))
+    with pytest.raises(ValueError), assert_not_mutated(s):
+        s.extend([(1, 2), (1, 2)])
+    with pytest.raises(ValueError), assert_not_mutated(s):
+        s[:] = [(1, 2), (1, 2)]
+
+    s.append((1, 2, 3))
+    assert_sets_same(s, IndexSetND([(1, 2, 3)]))

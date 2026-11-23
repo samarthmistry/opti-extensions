@@ -8,7 +8,7 @@ import pytest
 
 from opti_extensions import IndexSet1D, IndexSetND
 
-from ..helper_indexset import assert_not_mutated
+from ..helper_indexset import assert_not_mutated, assert_sets_same
 
 
 @pytest.mark.parametrize('cls', ['IS', list, set, dict.fromkeys])
@@ -237,3 +237,90 @@ def test_tupleset_inplace_set_ops_clear_cache_and_tuplelen(op):
         # Can now append a 3-tuple since the set was emptied
         ts.append((1, 2, 3))
         assert ts == IndexSetND([(1, 2, 3)])
+
+
+@pytest.mark.parametrize(
+    'factory, elems_a, elems_b, exp_intscn, exp_diff, exp_union, exp_symdiff',
+    [
+        (
+            IndexSet1D,
+            ['C', 'A', 'B'],
+            ['B', 'D', 'A', 'E'],
+            ['A', 'B'],
+            ['C'],
+            ['C', 'A', 'B', 'D', 'E'],
+            ['C', 'D', 'E'],
+        ),
+        (
+            IndexSetND,
+            [('C', 3), ('A', 1), ('B', 2)],
+            [('B', 2), ('D', 4), ('A', 1), ('E', 5)],
+            [('A', 1), ('B', 2)],
+            [('C', 3)],
+            [('C', 3), ('A', 1), ('B', 2), ('D', 4), ('E', 5)],
+            [('C', 3), ('D', 4), ('E', 5)],
+        ),
+    ],
+)
+def test_set_ops_preserve_order(
+    factory, elems_a, elems_b, exp_intscn, exp_diff, exp_union, exp_symdiff
+):
+    a = factory(elems_a)
+    b = factory(elems_b)
+
+    assert_sets_same(a.intersection(b), factory(exp_intscn))
+    assert_sets_same(a.difference(b), factory(exp_diff))
+    assert_sets_same(a.union(b), factory(exp_union))
+    assert_sets_same(a.symmetric_difference(b), factory(exp_symdiff))
+
+    assert_sets_same(a & b, factory(exp_intscn))
+    assert_sets_same(a - b, factory(exp_diff))
+    assert_sets_same(a | b, factory(exp_union))
+    assert_sets_same(a ^ b, factory(exp_symdiff))
+
+    for op_name, exp in [
+        ('__iand__', exp_intscn),
+        ('__isub__', exp_diff),
+        ('__ior__', exp_union),
+        ('__ixor__', exp_symdiff),
+    ]:
+        target = factory(elems_a)
+        getattr(target, op_name)(b)
+        assert_sets_same(target, factory(exp))
+
+
+@pytest.mark.parametrize(
+    'factory, elems',
+    [
+        (IndexSet1D, ['C', 'A', 'B']),
+        (IndexSetND, [('C', 3), ('A', 1), ('B', 2)]),
+    ],
+)
+def test_set_ops_self_aliasing(factory, elems):
+    for op_name, expected in [
+        ('__iand__', elems),
+        ('__ior__', elems),
+        ('__isub__', []),
+        ('__ixor__', []),
+    ]:
+        s = factory(elems)
+        getattr(s, op_name)(s)
+        assert_sets_same(s, factory(expected))
+        if not expected and factory is IndexSetND:
+            assert not hasattr(s, '_tuplelen')
+
+
+def test_tupleset_empty_lhs_binary_set_ops_do_not_leak_tuplelen():
+    other = IndexSetND([(1, 2), (3, 4)])
+    for op_name, expected in [
+        ('__and__', IndexSetND()),
+        ('__or__', other),
+        ('__sub__', IndexSetND()),
+        ('__xor__', other),
+    ]:
+        empty = IndexSetND()
+        res = getattr(empty, op_name)(other)
+        assert_sets_same(res, expected)
+        assert not hasattr(empty, '_tuplelen')
+        empty.append((1, 2, 3))
+        assert_sets_same(empty, IndexSetND([(1, 2, 3)]))

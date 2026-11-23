@@ -100,8 +100,7 @@ U5 = TypeVar('U5', bound=Hashable)
 Ts = TypeVarTuple('Ts')
 
 PdScalar: TypeAlias = (
-    bytes
-    | bool
+    bool
     | int
     | float
     | complex
