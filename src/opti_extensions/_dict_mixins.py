@@ -286,11 +286,15 @@ class DictNDMixin(DictBaseMixin[ElemNDT, ValT, IndexSetND[ElemNDT]]):
 
         Raises
         ------
+        LookupError
+            If the Dict is empty.
         TypeError
             If the key includes non-scalar(s).
         ValueError
             If the key length is not the same as that of N-dim tuple keys.
         """
+        if not self._data:
+            raise LookupError(f'{self.__class__.__name__} is empty')
         if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
             raise TypeError('lookup key must be scalars (no iterables except string)')
         if len(key) != self._indexset._tuplelen:

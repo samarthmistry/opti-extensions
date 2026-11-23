@@ -337,29 +337,42 @@ class IndexSetBase(MutableSequence[ElemT]):
         ValueError
             If any element is invalid.
         """
-        if other:  # is populated
-            try:
-                lst_other = list(other)
-            except TypeError:
-                raise TypeError(
-                    f'can only concatenate an iterable to {self.__class__.__name__}'
-                ) from None
-            if self._list and lst_other:
-                self._validate_elements(lst_other)
-                return self._list + lst_other
-            if lst_other:
-                return lst_other
-        return self._list.copy() if self._list else []
+        try:
+            lst_other = list(other)
+        except TypeError:
+            raise TypeError(
+                f'can only concatenate an iterable to {self.__class__.__name__}'
+            ) from None
+        if lst_other:
+            self._validate_elements(lst_other)
+            return self._list + lst_other
+        return self._list.copy()
+
+    def _extend_validated(self, new: list[ElemT]) -> None:
+        """Validate and append a batch of elements in O(m) time.
+
+        Parameters
+        ----------
+        new : list
+            Elements to validate and append.
+        """
+        if new and self._validate_elements(new):
+            if not self._set.isdisjoint(new):
+                raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
+            new_set = self._ensure_no_duplicates(new)
+            self._set.update(new_set)
+            self._list.extend(new)
 
     @override
     def __iadd__(self, other: Iterable[ElemT], /) -> Self:
         # Concatenate `self` with `other`, in-place.
-        combined = self._concat_list(other)
-        if len(combined) != len(self._list):
-            if not self._list:
-                self._validate_elements(combined)
-            self._set = self._ensure_no_duplicates(combined)
-            self._list = combined
+        try:
+            new = list(other)
+        except TypeError:
+            raise TypeError(
+                f'can only concatenate an iterable to {self.__class__.__name__}'
+            ) from None
+        self._extend_validated(new)
         return self
 
     @overload
@@ -388,12 +401,11 @@ class IndexSetBase(MutableSequence[ElemT]):
                 old: ElemT = self._list[index]  # access old elem at given position index
             except IndexError:
                 raise IndexError('position index out of range') from None
-            try:
-                self._list[index] = elem
-                self._set = self._ensure_no_duplicates(self._list)
-            except ValueError:
-                self._list[index] = old  # restore the old element
-                raise
+            if elem in self._set and elem != old:
+                raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
+            self._list[index] = elem
+            self._set.discard(old)
+            self._add_unique_element(elem)
 
     def _setitem_slice(self, index: slice, elem: Iterable[ElemT], /) -> None:
         # __setitem__ implementation for `slice` input.
@@ -401,15 +413,14 @@ class IndexSetBase(MutableSequence[ElemT]):
             lst_elem = list(elem)
         except TypeError:
             raise TypeError('can only assign an iterable') from None
-        if self._validate_elements(lst_elem):
-            new = lst_elem
-            old = self._list.copy()  # copy the list before changing
-            try:
-                self._list[index] = new
-                self._set = self._ensure_no_duplicates(self._list)
-            except ValueError:
-                self._list = old  # restore the list
-                raise
+        if not lst_elem or self._validate_elements(lst_elem):
+            updated = self._list.copy()
+            updated[index] = lst_elem
+            if updated:
+                self._set = self._ensure_no_duplicates(updated)
+                self._list = updated
+            else:
+                self.clear()
 
     @override
     def __setitem__(self, index: SupportsIndex | slice, elem: ElemT | Iterable[ElemT], /) -> None:
@@ -499,6 +510,8 @@ class IndexSetBase(MutableSequence[ElemT]):
         ValueError
             If the element is not found.
         """
+        if elem not in self._set:
+            raise ValueError(f'`{elem}` not in {self.__class__.__name__}')
         try:
             return self._list.index(elem, start, end)
         except ValueError:
@@ -548,9 +561,7 @@ class IndexSetBase(MutableSequence[ElemT]):
             new = list(elems)
         except TypeError:
             raise TypeError(f'can only extend {self.__class__.__name__} with an iterable') from None
-        if self._validate_elements(new):
-            self._set = self._ensure_no_duplicates(self._list + new)
-            self._list.extend(new)
+        self._extend_validated(new)
 
     @override
     def insert(self, index: SupportsIndex, elem: ElemT, /) -> None:
@@ -593,11 +604,10 @@ class IndexSetBase(MutableSequence[ElemT]):
         ValueError
             If the element is not present in the IndexSet.
         """
-        try:
-            self._list.remove(elem)
-            self._remove_elements([elem])
-        except ValueError:
-            raise ValueError(f'`{elem}` not in {self.__class__.__name__}') from None
+        if elem not in self._set:
+            raise ValueError(f'`{elem}` not in {self.__class__.__name__}')
+        self._list.remove(elem)
+        self._remove_elements([elem])
 
     @override
     def pop(self, index: SupportsIndex = -1, /) -> ElemT:
@@ -977,7 +987,7 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
 
     def __add__(self, other: Iterable[Elem1DU], /) -> IndexSet1D[Elem1DT | Elem1DU]:
         # Concatenate `self` with `other` and return a new instance.
-        return IndexSet1D(self._concat_list(other))
+        return IndexSet1D(self._concat_list(other), name=self.name)
 
     def intersection(self, *others: Iterable[object]) -> IndexSet1D[Elem1DT]:
         """Return a new IndexSet1D with elements common to the IndexSet1D and all others.
@@ -1441,7 +1451,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
                 return pd.Series([val], dtype=object).isna().tolist()[0]
 
             names = None if any(_is_na(x) for x in df.columns) else list(map(str, df.columns))
-        return IndexSetND(df.to_records(index=False).tolist(), names=names)
+        return IndexSetND(df.itertuples(index=False, name=None), names=names)
 
     @classmethod
     def from_index(
@@ -1562,12 +1572,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
                     'tuple of IndexSet1D must be of the same length as the elements of '
                     f'{self.__class__.__name__}'
                 )
-            for i, vals in enumerate(other):
-                if self._squeeze_1d(i) <= vals:  # 1-dim subset check
-                    continue
-                else:
-                    return False
-            return True
+            return all(elem[i] in vals._set for elem in self._list for i, vals in enumerate(other))
 
         else:
             raise TypeError(
@@ -1608,7 +1613,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
                 yield val
 
     @staticmethod
-    def _check_alltuples(elems: list[ElemNDT]) -> None:
+    def _check_alltuples(elems: list[Any]) -> None:
         """Check if all elements of a list are tuples containing 1-dim scalar values.
 
         Parameters
@@ -1645,10 +1650,9 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         ValueError
             If the tuple elements have length less than 2.
         """
-        len_elems = map(len, elems)
-        if len(set(len_elems)) > 1:
-            raise ValueError('all tuple elements must be of same length')
         tuplelen = len(elems[0])
+        if any(len(x) != tuplelen for x in elems):
+            raise ValueError('all tuple elements must be of same length')
         if tuplelen < 2:
             raise ValueError(
                 'tuple elements must have length >= 2; use IndexSet1D for 1-dim elements'
@@ -1823,7 +1827,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
     def __add__(self, other: Iterable[Any], /) -> IndexSetND[Any]:
         # Concatenate `self` with `other` and return a new instance.
-        return IndexSetND(self._concat_list(other))
+        return IndexSetND(self._concat_list(other), names=self.names)
 
     def intersection(self, *others: Iterable[object]) -> IndexSetND[ElemNDT]:
         """Return a new IndexSetND with elements common to the IndexSetND and all others.

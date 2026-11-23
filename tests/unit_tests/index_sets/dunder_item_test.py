@@ -85,10 +85,14 @@ def test_set_getitem_index_typeerror(request, _input, index):
 @pytest.mark.parametrize(
     '_input, index, value, expected',
     [
+        ('set1d_012', 0, 0, IndexSet1D([0, 1, 2])),
+        ('set1d_012', 0, 0.0, IndexSet1D([0.0, 1, 2])),
         ('set1d_012', 0, 9, IndexSet1D([9, 1, 2])),
         ('set1d_012', 2, 9, IndexSet1D([0, 1, 9])),
         ('set1d_012', -1, 9, IndexSet1D([0, 1, 9])),
         ('set1d_012', -3, 9, IndexSet1D([9, 1, 2])),
+        ('setNd_012', 0, (0, 0), IndexSetND([(0, 0), (0, 1), (0, 2)])),
+        ('setNd_012', 0, (0.0, 0.0), IndexSetND([(0.0, 0.0), (0, 1), (0, 2)])),
         ('setNd_012', 0, (0, 9), IndexSetND([(0, 9), (0, 1), (0, 2)])),
         ('setNd_012', 2, (0, 9), IndexSetND([(0, 0), (0, 1), (0, 9)])),
         ('setNd_012', -1, (0, 9), IndexSetND([(0, 0), (0, 1), (0, 9)])),
@@ -130,6 +134,8 @@ def test_set_setitem_indexerror(request, _input, index, value):
         ('set1d_012', slice(-1, -3), [9], IndexSet1D([0, 1, 9, 2])),
         ('set1d_012', slice(-2, None), [9], IndexSet1D([0, 9])),
         ('set1d_012', slice(None, -2), [9], IndexSet1D([9, 1, 2])),
+        ('set1d_012', slice(0, 1), [], IndexSet1D([1, 2])),
+        ('set1d_012', slice(None, None), [], IndexSet1D()),
         ('set1d_emp', slice(1, 3), [9], IndexSet1D([9])),
         ('set1d_emp', slice(3, 1), [9], IndexSet1D([9])),
         ('set1d_emp', slice(1, None), [9], IndexSet1D([9])),
@@ -148,6 +154,8 @@ def test_set_setitem_indexerror(request, _input, index, value):
         ('setNd_012', slice(-1, -3), [(0, 9)], IndexSetND([(0, 0), (0, 1), (0, 9), (0, 2)])),
         ('setNd_012', slice(-2, None), [(0, 9)], IndexSetND([(0, 0), (0, 9)])),
         ('setNd_012', slice(None, -2), [(0, 9)], IndexSetND([(0, 9), (0, 1), (0, 2)])),
+        ('setNd_012', slice(0, 1), [], IndexSetND([(0, 1), (0, 2)])),
+        ('setNd_012', slice(None, None), [], IndexSetND()),
         ('setNd_emp', slice(1, 3), [(0, 9)], IndexSetND([(0, 9)])),
         ('setNd_emp', slice(3, 1), [(0, 9)], IndexSetND([(0, 9)])),
         ('setNd_emp', slice(1, None), [(0, 9)], IndexSetND([(0, 9)])),
@@ -227,6 +235,26 @@ def test_tupleset_setitem_elem_nontuple(setNd_01, value):
 def test_tupleset_setitem_elem_difflen(setNd_01, value):
     with pytest.raises(ValueError), assert_not_mutated(setNd_01):
         setNd_01[0] = value
+
+
+def test_set_setitem_unhashable_scalar_atomicity(set1d_01, setNd_01):
+    with pytest.raises(TypeError), assert_not_mutated(set1d_01):
+        set1d_01[0] = slice(1, 2)
+    with pytest.raises(TypeError), assert_not_mutated(set1d_01):
+        set1d_01[0:1] = [slice(1, 2)]
+    with pytest.raises(TypeError), assert_not_mutated(setNd_01):
+        setNd_01[0] = (1, slice(1, 2))
+    with pytest.raises(TypeError), assert_not_mutated(setNd_01):
+        setNd_01[0:1] = [(1, slice(1, 2))]
+
+
+def test_tupleset_setitem_slice_empty_clears_cache_and_tuplelen(setNd_012):
+    _ = setNd_012.subset(0, '*')
+    setNd_012[:] = []
+    assert not setNd_012._index_groups
+    assert not hasattr(setNd_012, '_tuplelen')
+    setNd_012.append((1, 2, 3))
+    assert_sets_same(setNd_012, IndexSetND([(1, 2, 3)]))
 
 
 @pytest.mark.parametrize(

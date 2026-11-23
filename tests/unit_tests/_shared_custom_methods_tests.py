@@ -95,6 +95,7 @@ def test_vardictNd_sum_partial_valerr(model, add_vars_fn, add_vars_kwargs, index
 # ---- dot product tests ----
 
 DOT_PASS_CASES = [
+    (IndexSet1D(['A', 'B', 'C']), ParamDict1D()),
     (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'A': 1, 'B': 2, 'C': 3})),
     (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'A': 1, 'B': 2})),
     (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'A': 1, 'B': 2, 'X': 9})),
@@ -103,6 +104,7 @@ DOT_PASS_CASES = [
     (IndexSet1D(range(3)), ParamDict1D({0: 0, 1: 10})),
     (IndexSet1D(range(3)), ParamDict1D({0: 0, 1: 10, 9: 90})),
     (IndexSet1D(range(3)), ParamDict1D({9: 90})),
+    (IndexSetND(range(2), range(2)), ParamDictND()),
     (IndexSetND(range(2), range(2)), ParamDictND({(0, 0): 0, (0, 1): 1, (1, 0): 1, (1, 1): 2})),
     (IndexSetND(range(2), range(2)), ParamDictND({(0, 0): 0, (0, 1): 1, (1, 0): 1})),
     (IndexSetND(range(2), range(2)), ParamDictND({(0, 0): 0, (0, 1): 1, (1, 0): 1, (9, 9): 9})),

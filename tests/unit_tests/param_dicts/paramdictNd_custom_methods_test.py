@@ -38,6 +38,12 @@ def test_vardictNd_lookup_valerr(request, key):
         input.lookup(*key)
 
 
+def test_paramdictNd_lookup_empty_lkperr():
+    prm = ParamDictND()
+    with pytest.raises(LookupError):
+        prm.lookup('A', 'B')
+
+
 @pytest.mark.parametrize(
     'input, expected',
     [

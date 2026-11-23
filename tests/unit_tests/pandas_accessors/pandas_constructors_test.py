@@ -152,6 +152,25 @@ def test_indexsetnd_from_dataframe_multiindex_none_column_names():
     assert res.names is None
 
 
+def test_indexsetnd_from_dataframe_datetime_timedelta_consistency():
+    df = pd.DataFrame(
+        {
+            'dt': pd.to_datetime(['2025-01-01', '2025-01-02']),
+            'dttz': pd.to_datetime(['2025-01-01', '2025-01-02']).tz_localize('UTC'),
+            'td': pd.to_timedelta(['1D', '2D']),
+            'k': ['a', 'b'],
+            'v': [10, 20],
+        }
+    )
+    iset = IndexSetND.from_dataframe(df, columns=['dt', 'dttz', 'td', 'k'])
+    pdict = ParamDictND.from_dataframe(df, key_cols=['dt', 'dttz', 'td', 'k'], value_col='v')
+    assert isinstance(iset[0][0], pd.Timestamp)
+    assert isinstance(iset[0][1], pd.Timestamp)
+    assert isinstance(iset[0][2], pd.Timedelta)
+    assert list(iset) == list(pdict.keys())
+    assert iset[0] in pdict
+
+
 def test_indexsetnd_from_dataframe_empty_err():
     df = pd.DataFrame(columns=['A', 'B'])
     with pytest.raises(ValueError, match='DataFrame is empty'):

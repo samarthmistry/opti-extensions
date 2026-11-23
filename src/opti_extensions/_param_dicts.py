@@ -107,14 +107,13 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
     def __setitem__(self, key: ElemT, value: ParamT, /) -> None:
         # Set `self[key]` to `value`.
         if self._is_valid_value_type(value):
-            if key in self._indexset:
+            try:
+                if self._indexset._validate_elements([key]) and key not in self._data:
+                    self._indexset._add_unique_element(key)
+                    self._indexset._list.append(key)
                 self._data[key] = value
-            else:
-                try:
-                    self._indexset.append(key)
-                    self._data[key] = value
-                except Exception as exc:
-                    self._reraise_exc_from_indexset(exc)
+            except Exception as exc:
+                self._reraise_exc_from_indexset(exc)
         else:
             raise TypeError('`value` should be either int or float')
 
@@ -147,7 +146,7 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
         KeyError
             If key not found in the ParamDict and `default` is not provided.
         """
-        if key in self:
+        if key in self._data:
             self._indexset.remove(key)
         if isinstance(default, _RAISE_KEYERROR):
             return self._data.pop(key)
@@ -168,7 +167,7 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
             If the ParamDict is empty.
         """
         item = self._data.popitem()
-        self._indexset.remove(item[0])
+        self._indexset.pop()
         return item
 
     def setdefault(self, key: ElemT, default: ParamT, /) -> ParamT:
@@ -193,12 +192,13 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
             If `key` is invalid (e.g., tuple key of different length in ParamDictND).
         """
         if self._is_valid_value_type(default):
-            if key not in self._indexset:
-                try:
-                    self._indexset.append(key)
-                except Exception as exc:
-                    self._reraise_exc_from_indexset(exc)
-            return self._data.setdefault(key, default)
+            try:
+                if self._indexset._validate_elements([key]) and key not in self._data:
+                    self._indexset._add_unique_element(key)
+                    self._indexset._list.append(key)
+                return self._data.setdefault(key, default)
+            except Exception as exc:
+                self._reraise_exc_from_indexset(exc)
         raise TypeError('`default` should be either int or float')
 
     def _ensure_nonempty(self, stat_name: str) -> None:
@@ -386,7 +386,8 @@ class ParamDict1D(
             raise TypeError(
                 'MultiIndex is not supported by ParamDict1D; use ParamDictND.from_series'
             )
-        if series.index.size > len(set(series.index)):
+        IndexSet1D._check_allscalars(list(series.index))
+        if series.index.has_duplicates:
             raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
         if key_name is None and series.index.name is not None:
             key_name = str(series.index.name)
@@ -717,6 +718,8 @@ class ParamDictND(
 
         Raises
         ------
+        LookupError
+            If the ParamDictND is empty.
         TypeError
             If the key includes non-scalar(s).
         ValueError
@@ -798,7 +801,8 @@ class ParamDictND(
             raise TypeError(
                 'Single-level index is not supported by ParamDictND; use ParamDict1D.from_series'
             )
-        if series.index.size > len(set(series.index)):
+        IndexSetND._check_alltuples(list(series.index))
+        if series.index.has_duplicates:
             raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
         if key_names is None:
             key_names = (

@@ -53,8 +53,10 @@ def test_paramdict_setitem_pass(request, _input, index, value, expected):
     '_input, index, value, err',
     [
         ('paramdict1d_pop2', ('Y', 'Z'), 9, TypeError),
+        ('paramdict1d_pop2', ['Y', 'Z'], 9, TypeError),
         ('paramdict1d_pop2', {'X', 'Y', 'Z'}, 9, TypeError),
         ('paramdictNd_pop2', 'Z', 9, TypeError),
+        ('paramdictNd_pop2', ['Y', 'Z'], 9, TypeError),
         ('paramdictNd_pop2', {'X', 'Y', 'Z'}, 9, TypeError),
         ('paramdictNd_pop2', int, 9, TypeError),
         ('paramdictNd_pop2', ((0, 1), 'A'), 9, TypeError),

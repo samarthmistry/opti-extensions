@@ -96,6 +96,13 @@ def test_set_index_valueerror(request, _input, elem):
         input.index(elem)
 
 
+def test_set_index_slice_miss_valueerror(set1d_012, setNd_012):
+    with pytest.raises(ValueError):
+        set1d_012.index(0, 1, 3)
+    with pytest.raises(ValueError):
+        setNd_012.index((0, 0), 1, 3)
+
+
 @pytest.mark.parametrize(
     '_input, value, expected',
     [
@@ -157,6 +164,8 @@ def test_tupleset_append_elem_difflen(setNd_01, value):
 @pytest.mark.parametrize(
     '_input, values, expected',
     [
+        ('set1d_emp', [], IndexSet1D()),
+        ('set1d_01', [], IndexSet1D([0, 1])),
         ('set1d_emp', [8, 9], IndexSet1D([8, 9])),
         ('set1d_01', [8, 9], IndexSet1D([0, 1, 8, 9])),
         ('set1d_emp', IndexSet1D([8, 9]), IndexSet1D([8, 9])),
@@ -167,6 +176,8 @@ def test_tupleset_append_elem_difflen(setNd_01, value):
         ('set1d_01', {8, 9}, IndexSet1D([0, 1, 8, 9])),
         ('set1d_01', 'ABC', IndexSet1D([0, 1, 'A', 'B', 'C'])),
         ('set1d_01', [9.0], IndexSet1D([0, 1, 9.0])),
+        ('setNd_emp', [], IndexSetND()),
+        ('setNd_01', [], IndexSetND([(0, 0), (0, 1)])),
         ('setNd_emp', IndexSetND([(0, 8), (0, 9)]), IndexSetND([(0, 8), (0, 9)])),
         ('setNd_01', IndexSetND([(0, 8), (0, 9)]), IndexSetND([(0, 0), (0, 1), (0, 8), (0, 9)])),
         ('setNd_emp', [(0, 8), (0, 9)], IndexSetND([(0, 8), (0, 9)])),
