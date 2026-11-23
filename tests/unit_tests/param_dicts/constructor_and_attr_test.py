@@ -54,6 +54,18 @@ def test_paramdict_init_mix_scalartuple(cls):
 @pytest.mark.parametrize(
     'input',
     [
+        {((0, 1), 'A'): 1},
+        {(frozenset({0, 1}), 'A'): 1},
+    ],
+)
+def test_paramdictNd_init_nested_key_typeerr(input):
+    with pytest.raises(TypeError):
+        ParamDictND(input)
+
+
+@pytest.mark.parametrize(
+    'input',
+    [
         {(0, 'A'): 1, (1, 'B'): 2, (2, 'C', 'D'): 3},
         {(0, 'A', 3.0): 1, (1, 'B'): 2, (2,): 3},
     ],
@@ -72,7 +84,7 @@ def test_paramdictNd_init_elem_difflen(input):
     ],
 )
 def test_paramdictNd_init_tuplelen_lt_2(input):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='use ParamDict1D for 1-dim keys'):
         ParamDictND(input)
 
 

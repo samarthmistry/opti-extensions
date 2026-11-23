@@ -142,7 +142,7 @@ def test_set1d_append_elem_nonscalar(set1d_01, value):
         set1d_01.append(value)
 
 
-@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0])
+@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0, ([0, 1], 2), ((0, 1), 2)])
 def test_tupleset_append_elem_nontuple(setNd_01, value):
     with pytest.raises(TypeError), assert_not_mutated(setNd_01):
         setNd_01.append(value)
@@ -233,6 +233,8 @@ def test_set1d_extend_elem_nonscalar(set1d_01, value):
         [[2, 3], 9],
         'XY',
         [5.0, 6.0],
+        [((0, 1), 2), (0, 9)],
+        [([0, 1], 2), (0, 9)],
     ],
 )
 def test_tupleset_extend_elem_nontuple(setNd_01, value):
@@ -326,7 +328,7 @@ def test_set1d_insert_elem_nonscalar(set1d_01, value):
         set1d_01.insert(0, value)
 
 
-@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0])
+@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0, ([0, 1], 2), ((0, 1), 2)])
 def test_tupleset_insert_elem_nontuple(setNd_01, value):
     with pytest.raises(TypeError), assert_not_mutated(setNd_01):
         setNd_01.insert(0, value)

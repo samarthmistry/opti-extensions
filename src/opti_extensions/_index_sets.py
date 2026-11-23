@@ -1188,6 +1188,9 @@ class IndexSetND(IndexSetBase[ElemNDT]):
     TypeError
         If input includes (or creates) non-tuple element(s).
     TypeError
+        If input includes (or creates) tuple element(s) containing non-scalar value(s) (any
+        iterable except string).
+    TypeError
         If `names` is not a sequence of strings.
     ValueError
         If input includes (or creates) tuple elements of different lengths.
@@ -1283,7 +1286,11 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
                 if elems:  # is populated
                     # if product combinations are nested iterables, flatten to tuple elements
-                    if any(isinstance(i, Iterable) and not isinstance(i, str) for i in elems[0]):
+                    if any(
+                        isinstance(i, Iterable) and not isinstance(i, str)
+                        for elem in elems
+                        for i in elem
+                    ):
                         elems = [tuple(self._flatten(x)) for x in elems]
 
             else:
@@ -1602,7 +1609,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
     @staticmethod
     def _check_alltuples(elems: list[ElemNDT]) -> None:
-        """Check if all elements of a list are tuples.
+        """Check if all elements of a list are tuples containing 1-dim scalar values.
 
         Parameters
         ----------
@@ -1611,10 +1618,13 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Raises
         ------
         TypeError
-            If the list contains non-tuple element(s).
+            If the list contains non-tuple element(s) or tuple element(s) with non-scalar value(s)
+            (any iterable except string).
         """
         if any(not isinstance(x, tuple) for x in elems):
             raise TypeError('input introduced non-tuple element(s)')
+        if any(isinstance(val, Iterable) and not isinstance(val, str) for x in elems for val in x):
+            raise TypeError('tuple elements must contain scalars (no iterables except string)')
 
     @staticmethod
     def _check_tuplelen(elems: list[ElemNDT]) -> int:
@@ -1650,7 +1660,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         """Validate all elements of a list.
 
         Validation includes the following checks:
-        * If the list contains non-tuple element(s).
+        * If the list contains non-tuple element(s) or tuple element(s) with non-scalar value(s).
         * If all tuple elements are of the same length.
 
         Parameters
@@ -1664,7 +1674,8 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Raises
         ------
         TypeError
-            If the list contains non-tuple element(s).
+            If the list contains non-tuple element(s) or tuple element(s) with non-scalar value(s)
+            (any iterable except string).
         ValueError
             If the list contains tuple elements of different lengths.
         ValueError
@@ -1845,7 +1856,8 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Raises
         ------
         TypeError
-            If any input in `others` is not iterable or introduces non-tuple element(s).
+            If any input in `others` is not iterable or introduces non-tuple element(s) or tuple
+            element(s) containing non-scalar value(s) (any iterable except string).
         ValueError
             If any input in `others` introduces tuple elements of different length or length less
             than 2.
@@ -1883,7 +1895,8 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Raises
         ------
         TypeError
-            If `other` is not iterable or introduces non-tuple element(s).
+            If `other` is not iterable or introduces non-tuple element(s) or tuple element(s)
+            containing non-scalar value(s) (any iterable except string).
         ValueError
             If `other` introduces tuple elements of different length or length less than 2.
         """
@@ -2127,9 +2140,10 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         given = tuple(v for v in pattern if v != '*')  # Wildcard filtering
 
         # Use get instead of __getitem__ because we don't want to update the defaultdict[list] (with
-        # an empty list) for keys that are not preset prior to returning the empty list. Can
-        # directly return an empty list with get instead.
-        return self._groupby(*indices).get(given, list())
+        # an empty list) for keys that are not preset prior to returning the empty list. Return a
+        # shallow copy so mutating the result cannot corrupt the cached `_index_groups` list.
+        matched = self._groupby(*indices).get(given)
+        return matched.copy() if matched is not None else []
 
     def squeeze(
         self, *indices: int, names: SequenceNotStr[str] | None = None
@@ -2156,7 +2170,8 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         ValueError
             If no dimension index is given or all dimension indices are given.
         ValueError
-            If any dimension index is invalid (exceeds the length of N-dim tuple element).
+            If any dimension index is invalid (exceeds the length of N-dim tuple element) or
+            repeated.
         ValueError
             If the `names` sequence has multiple elements when squeezing for one dimension index.
 
@@ -2221,14 +2236,15 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         ValueError
             If no dimension index is given or all dimension indices are given.
         ValueError
-            If any dimension index is invalid (exceeds the length of N-dim tuple element).
+            If any dimension index is invalid (exceeds the length of N-dim tuple element) or
+            repeated.
         ValueError
             If the `names` sequence has multiple elements when squeezing for one dimension index.
         """
         if not self._list:  # is empty
             raise LookupError(f'{self.__class__.__name__} is empty')
 
-        if not all(isinstance(idx, int) for idx in indices):
+        if not all(isinstance(idx, int) and not isinstance(idx, bool) for idx in indices):
             raise TypeError('dimension indices should be integers')
         if len(indices) == 0:
             raise ValueError('dimension indices are required')
@@ -2238,6 +2254,8 @@ class IndexSetND(IndexSetBase[ElemNDT]):
                 f'dimension indices {invalid} are invalid.. {self.__class__.__name__} has elements '
                 f'of length {self._tuplelen}'
             )
+        if len(set(indices)) < len(indices):
+            raise ValueError('dimension indices cannot contain duplicates')
         if len(indices) == self._tuplelen:
             raise ValueError(
                 '`squeeze` does not work with all dimension indices; use the '

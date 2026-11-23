@@ -186,6 +186,8 @@ def test_paramdict_setdefault_value_typerr(request, _input, default):
         ('paramdictNd_pop3', int),
         ('paramdictNd_pop3', ['Y', 'Z']),
         ('paramdictNd_pop3', {'Y', 'Z'}),
+        ('paramdictNd_pop3', ((0, 1), 'Z')),
+        ('paramdictNd_pop3', ([0, 1], 'Z')),
     ],
 )
 def test_paramdict_setdefault_key_typerr(request, _input, key):
@@ -196,7 +198,12 @@ def test_paramdict_setdefault_key_typerr(request, _input, key):
 
 @pytest.mark.parametrize(
     '_input, key',
-    [('paramdictNd_pop3', ('X', 'Y', 'Z')), ('paramdictNd_pop3', ('X',))],
+    [
+        ('paramdictNd_pop3', ('X', 'Y', 'Z')),
+        ('paramdictNd_pop3', ('X',)),
+        ('paramdictNd_emp', ('X',)),
+        ('paramdictNd_emp', ()),
+    ],
 )
 def test_paramdictNd_setdefault_keydifflen_valerr(request, _input, key):
     input = request.getfixturevalue(_input)

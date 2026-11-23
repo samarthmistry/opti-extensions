@@ -217,7 +217,7 @@ def test_set1d_setitem_elem_nonscalar(set1d_01, value):
         set1d_01[0] = value
 
 
-@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0])
+@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0, ([0, 1], 2), ((0, 1), 2)])
 def test_tupleset_setitem_elem_nontuple(setNd_01, value):
     with pytest.raises(TypeError), assert_not_mutated(setNd_01):
         setNd_01[0] = value

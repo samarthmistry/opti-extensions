@@ -66,3 +66,10 @@ def test_tupleset_append_and_insert_clear_index_groups():
     ts.insert(0, (0, -1))
     assert not ts._index_groups
     assert ts.subset(0, '*') == [(0, -1), (0, 0), (0, 1), (0, 2)]
+
+
+def test_tupleset_subset_returns_copy_isolated_from_cache():
+    ts = IndexSetND([(0, 0), (0, 1)])
+    sub = ts.subset(0, '*')
+    sub.append((99, 99))
+    assert ts.subset(0, '*') == [(0, 0), (0, 1)]

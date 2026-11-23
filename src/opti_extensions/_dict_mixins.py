@@ -132,6 +132,8 @@ class DictBaseMixin(Mapping[ElemT, ValT], Generic[ElemT, ValT, IndexSetT]):
         except AttributeError:
             if caller:
                 msg = msg.replace(caller, self.__class__.__name__)
+        if self.__class__.__name__.startswith('ParamDict'):
+            msg = msg.replace('IndexSet1D', 'ParamDict1D')
         raise exception.__class__(msg) from None
 
 

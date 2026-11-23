@@ -9,7 +9,7 @@ from __future__ import annotations
 import statistics
 from collections import abc
 from collections.abc import Collection, Hashable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 from typing_extensions import Unpack
 
@@ -50,8 +50,8 @@ def _sum_values(values: Iterable[ParamT]) -> ParamT:
     int or float
         Sum of the values.
     """
-    # builtins.sum starts at 0 (int) and widens ParamT (bound=int | float)
-    return cast('ParamT', sum(values))
+    it = iter(values)
+    return sum(it, next(it))
 
 
 class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
@@ -638,7 +638,8 @@ class ParamDictND(
     TypeError
         If `mapping` is not a dict or dict-like mapping.
     TypeError
-        If input includes key(s) that are not tuples.
+        If input includes key(s) that are not tuples or tuple key(s) containing non-scalar value(s)
+        (any iterable except string).
     ValueError
         If input includes tuple keys of different lengths.
     ValueError

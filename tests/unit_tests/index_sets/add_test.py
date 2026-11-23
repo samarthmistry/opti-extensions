@@ -110,7 +110,7 @@ def test_set1d_iadd_elem_nonscalar(set1d_01, other):
         set1d_01 += other
 
 
-nontuple_testdata = [[2, 3], ['X', ('A', 'B')]]
+nontuple_testdata = [[2, 3], ['X', ('A', 'B')], [((0, 1), 'A')], [([0, 1], 'A')]]
 
 
 @pytest.mark.parametrize('other', nontuple_testdata)

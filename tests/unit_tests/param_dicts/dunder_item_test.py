@@ -57,8 +57,12 @@ def test_paramdict_setitem_pass(request, _input, index, value, expected):
         ('paramdictNd_pop2', 'Z', 9, TypeError),
         ('paramdictNd_pop2', {'X', 'Y', 'Z'}, 9, TypeError),
         ('paramdictNd_pop2', int, 9, TypeError),
+        ('paramdictNd_pop2', ((0, 1), 'A'), 9, TypeError),
+        ('paramdictNd_pop2', ([0, 1], 'A'), 9, TypeError),
         ('paramdictNd_pop2', ('X', 'Y', 'Z'), 9, ValueError),
         ('paramdictNd_pop2', ('X',), 9, ValueError),
+        ('paramdictNd_emp', ('X',), 9, ValueError),
+        ('paramdictNd_emp', (), 9, ValueError),
     ],
 )
 def test_paramdict_setitem_idxset_err(request, _input, index, value, err):

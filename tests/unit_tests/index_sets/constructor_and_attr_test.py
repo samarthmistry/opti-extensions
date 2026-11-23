@@ -107,11 +107,19 @@ def test_set1d_init_elem_nonscalar(input):
         [0, 1, 2],
         range(3),
         [1, ('A', 'B')],
+        [((0, 1), 'A'), ((2, 3), 'B')],
+        [([0, 1], 'A'), ([2, 3], 'B')],
+        [({0, 1}, 'A'), ({2, 3}, 'B')],
     ],
 )
 def test_setNd_init_elem_nontuple(input):
     with pytest.raises(TypeError):
         IndexSetND(input)
+
+
+def test_setNd_init_multi_iterable_mixed_nesting_flattens():
+    with pytest.raises(ValueError, match='same length'):
+        IndexSetND([0, (1, 2)], ['A', 'B'])
 
 
 @pytest.mark.parametrize(
