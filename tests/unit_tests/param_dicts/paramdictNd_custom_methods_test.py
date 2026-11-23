@@ -316,9 +316,3 @@ def test_paramdictNd_stat_partial_valerr3(paramdictNd_pop3, stat_func):
 def test_paramdictNd_stat_partial_typerr(paramdictNd_pop3, stat_func):
     with pytest.raises(TypeError):
         getattr(paramdictNd_pop3, stat_func)(('A', '*'))
-
-
-@pytest.mark.parametrize('stat_func', ['some', 'gibberish', 'str'])
-def test_check_for_calc_stat_valerr(paramdictNd_pop3, stat_func):
-    with pytest.raises(ValueError):
-        paramdictNd_pop3._check_for_calc_stat(stat_func)

@@ -17,7 +17,7 @@ Add variables
 VarDict1D
 =========
 
-Custom subclass of `dict` to store gurobipy model variables with 1-dim scalar keys.
+Custom mapping to store gurobipy model variables with 1-dim scalar keys.
 
 .. autosummary::
    :toctree: ../auto_api/
@@ -65,7 +65,7 @@ Views
 VarDictND
 =========
 
-Custom subclass of `dict` to store gurobipy model variables with N-dim tuple keys.
+Custom mapping to store gurobipy model variables with N-dim tuple keys.
 
 .. autosummary::
    :toctree: ../auto_api/

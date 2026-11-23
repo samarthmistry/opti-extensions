@@ -8,7 +8,7 @@ Parameter functionality
 ParamDict1D
 ===========
 
-Custom subclass of `dict` to define parameters with 1-dim scalar keys.
+Custom mapping data structure to define parameters with 1-dim scalar keys.
 
 Constructor
 -----------
@@ -56,7 +56,7 @@ Views
 ParamDictND
 ===========
 
-Custom subclass of `dict` to define parameters with N-dim tuple keys.
+Custom mapping data structure to define parameters with N-dim tuple keys.
 
 Constructor
 -----------

@@ -8,33 +8,26 @@ from __future__ import annotations
 
 import statistics
 from collections import abc
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, overload
+from collections.abc import Collection, Hashable, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Literal, cast
 
-from typing_extensions import Never, Self, TypeVarTuple, Unpack, deprecated
+from typing_extensions import Unpack
 
-from ._dict_mixins import DefaultT, Dict1DMixin, DictBaseMixin, DictNDMixin
-from ._index_sets import (
-    _S1,
-    _S2,
-    _S3,
-    _S4,
+from ._dict_mixins import Dict1DMixin, DictBaseMixin, DictNDMixin, IndexSetT
+from ._index_sets import IndexSet1D, IndexSetND
+from ._typing import (
+    DefaultT,
     Elem1DT,
     ElemNDT,
     ElemT,
-    IndexSet1D,
-    IndexSetBase,
-    IndexSetND,
+    ParamT,
+    ParamValT,
+    SequenceNotStr,
+    Ts,
 )
 
 if TYPE_CHECKING:
     import pandas as pd
-
-    from ._misc_types import MinimalRepresentationPrinter
-
-ParamT = TypeVar('ParamT', bound=int | float)
-Ts = TypeVarTuple('Ts')
 
 
 class _RAISE_KEYERROR:
@@ -44,43 +37,58 @@ class _RAISE_KEYERROR:
 _raise_keyerror = _RAISE_KEYERROR()
 
 
-_builtin_op: dict[str, Callable[..., int | float]] = {
-    'sum': sum,
-    'min': partial(min, default=0),
-    'max': partial(max, default=0),
-}
+def _sum_values(values: Iterable[ParamT]) -> ParamT:
+    """Sum non-empty parameter values while preserving ``ParamT`` precision.
+
+    Parameters
+    ----------
+    values : iterable of int or float
+        Parameter values to sum.
+
+    Returns
+    -------
+    int or float
+        Sum of the values.
+    """
+    # builtins.sum starts at 0 (int) and widens ParamT (bound=int | float)
+    return cast('ParamT', sum(values))
 
 
-class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
-    """Base class for custom subclasses of `dict` to define parameters.
+class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
+    """Base class for custom mappings to define parameters.
 
     Provides runtime type checks to ensure parameter values are `int` or `float`.
 
     Parameters
     ----------
-    mapping : dict or dict-like mapping, optional
+    mapping : dict or dict-like mapping
         Input data to be encapsulated in the ParamDict.
     indexset : IndexSetBase
         Keys of mapping encapsulated in an IndexSet.
+
+    Raises
+    ------
+    TypeError
+        If input includes value(s) that are not int or float.
     """
 
     # Private attributes
     # ------------------
+    # _data : dict
+    #     Underlying dictionary of keys and parameter values.
     # _indexset : IndexSetBase
     #     Index-set of keys.
 
-    __slots__ = ('_indexset',)
+    __slots__ = ('_data', '_indexset')
 
-    def __init__(
-        self, mapping: Mapping[ElemT, ParamT], /, *, indexset: IndexSetBase[ElemT]
-    ) -> None:
+    def __init__(self, mapping: Mapping[ElemT, ParamT], /, *, indexset: IndexSetT) -> None:
         if any(not self._is_valid_value_type(x) for x in mapping.values()):
             raise TypeError("input mapping's values should be either int or float")
 
-        self._indexset = indexset
+        self._data: dict[ElemT, ParamT] = dict(mapping)
+        """Underlying dictionary of parameter values."""
+        self._indexset: IndexSetT = indexset
         """Index-set of keys."""
-
-        super().__init__(mapping)
 
     @staticmethod
     def _is_valid_value_type(value: ParamT) -> bool:
@@ -100,11 +108,11 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         # Set `self[key]` to `value`.
         if self._is_valid_value_type(value):
             if key in self._indexset:
-                super().__setitem__(key, value)
+                self._data[key] = value
             else:
                 try:
                     self._indexset.append(key)
-                    super().__setitem__(key, value)
+                    self._data[key] = value
                 except Exception as exc:
                     self._reraise_exc_from_indexset(exc)
         else:
@@ -112,42 +120,18 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
 
     def __delitem__(self, key: ElemT, /) -> None:
         # Remove `self[key]`.
-        super().__delitem__(key)
+        del self._data[key]
         self._indexset.remove(key)
 
     def clear(self) -> None:
         """Remove all items from the ParamDict."""
-        super().clear()
+        self._data.clear()
         self._indexset.clear()
 
-    @overload  # type: ignore[override]
-    @deprecated('`copy` is not supported by ParamDict.', category=None)
-    def copy(self, __disallow: Never) -> None: ...  # numpydoc ignore=GL08
-
-    @overload
-    @deprecated('`copy` is not supported by ParamDict.', category=None)
-    def copy(
-        self, __d1: Never, __d2: Never, *args: Never, **kwargs: Never
-    ) -> None: ...  # numpydoc ignore=GL08
-
-    @deprecated('`copy` is not supported by ParamDict.', category=None)
-    def copy(self, *args: Any, **kwargs: Any) -> None:
-        """Not supported by ParamDict."""
-        self._raise_not_supported_err('copy')
-
-    @overload
-    def get(self, key: ElemT, default: None = ..., /) -> ParamT | None: ...  # numpydoc ignore=GL08
-
-    @overload
-    def get(self, key: ElemT, default: ParamT = ..., /) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def get(
-        self, key: ElemT, default: DefaultT = ..., /
-    ) -> ParamT | DefaultT: ...  # numpydoc ignore=GL08
-
-    def get(self, key: ElemT, default: DefaultT | None = None, /) -> ParamT | DefaultT | None:
-        """Get the parameter value for the specified key, or the default if not found.
+    def pop(
+        self, key: ElemT, default: DefaultT | _RAISE_KEYERROR = _raise_keyerror, /
+    ) -> ParamT | DefaultT:
+        """Remove the specified key and return its parameter value, or the default if not found.
 
         Parameters
         ----------
@@ -157,42 +141,18 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         Returns
         -------
         int or float or ``default``
-        """
-        return super().get(key, default)
-
-    @overload
-    def pop(self, key: ElemT, /) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def pop(
-        self, key: ElemT, default: DefaultT, /
-    ) -> ParamT | DefaultT: ...  # numpydoc ignore=GL08
-
-    def pop(
-        self, key: ElemT, default: DefaultT | _RAISE_KEYERROR = _raise_keyerror, /
-    ) -> ParamT | DefaultT:
-        """Remove the specified key and return it's parameter value, or the default if not found.
-
-        Parameters
-        ----------
-        key : key
-        default : int or float, optional
-
-        Returns
-        -------
-        int or float or ``default``
 
         Raises
         ------
         KeyError
-            If key not found in the ParamDict.
+            If key not found in the ParamDict and `default` is not provided.
         """
         if key in self:
             self._indexset.remove(key)
         if isinstance(default, _RAISE_KEYERROR):
-            return super().pop(key)
+            return self._data.pop(key)
         else:
-            return super().pop(key, default)
+            return self._data.pop(key, default)
 
     def popitem(self) -> tuple[ElemT, ParamT]:
         """Remove and return the last inserted key and parameter value pair from the ParamDict.
@@ -201,8 +161,13 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         -------
         (key, int or float)
             Tuple of key, parameter value.
+
+        Raises
+        ------
+        KeyError
+            If the ParamDict is empty.
         """
-        item = super().popitem()
+        item = self._data.popitem()
         self._indexset.remove(item[0])
         return item
 
@@ -219,6 +184,13 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         Returns
         -------
         int or float
+
+        Raises
+        ------
+        TypeError
+            If `default` is not int or float, or if `key` has an invalid type.
+        ValueError
+            If `key` is invalid (e.g., tuple key of different length in ParamDictND).
         """
         if self._is_valid_value_type(default):
             if key not in self._indexset:
@@ -226,103 +198,32 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
                     self._indexset.append(key)
                 except Exception as exc:
                     self._reraise_exc_from_indexset(exc)
-            return super().setdefault(key, default)
+            return self._data.setdefault(key, default)
         raise TypeError('`default` should be either int or float')
 
-    @overload  # type: ignore[override]
-    @deprecated('`update` is not supported by ParamDict.', category=None)
-    def update(self, __disallow: Never) -> None: ...  # numpydoc ignore=GL08
-
-    @overload
-    @deprecated('`update` is not supported by ParamDict.', category=None)
-    def update(
-        self, __d1: Never, __d2: Never, *args: Never, **kwargs: Never
-    ) -> None: ...  # numpydoc ignore=GL08
-
-    @deprecated('`update` is not supported by ParamDict.', category=None)
-    def update(self, *args: Any, **kwargs: Any) -> None:
-        """Not supported by ParamDict."""
-        self._raise_not_supported_err('update')
-
-    @overload  # type: ignore[override]
-    @classmethod
-    @deprecated('`fromkeys` is not supported by ParamDict.', category=None)
-    def fromkeys(cls, __disallow: Never) -> None: ...  # numpydoc ignore=GL08
-
-    @overload
-    @classmethod
-    @deprecated('`fromkeys` is not supported by ParamDict.', category=None)
-    def fromkeys(
-        cls, __d1: Never, __d2: Never, *args: Never, **kwargs: Never
-    ) -> None: ...  # numpydoc ignore=GL08
-
-    @classmethod
-    @deprecated('`fromkeys` is not supported by ParamDict.', category=None)
-    def fromkeys(cls, *args: Any, **kwargs: Any) -> None:
-        """Not supported by ParamDict."""
-        raise AttributeError(f'`fromkeys` is not supported by {cls.__name__}')
-
-    @deprecated('`|` is not supported by ParamDict.', category=None)
-    def __or__(self, other: Never, /) -> Self:  # type: ignore[override]
-        raise TypeError(f'`|` is not supported by {self.__class__.__name__}')
-
-    @deprecated('`|` is not supported by ParamDict.', category=None)
-    def __ror__(self, other: Never, /) -> Self:  # type: ignore[override]
-        raise TypeError(f'`|` is not supported by {self.__class__.__name__}')
-
-    @deprecated('`|=` is not supported by ParamDict.', category=None)
-    def __ior__(self, other: Never, /) -> Self:  # type: ignore[override]
-        raise TypeError(f'`|=` is not supported by {self.__class__.__name__}')
-
-    def _check_for_calc_stat(self, stat_func: str) -> None:
-        """Perform validation checks before calculating a statistic with parameter values.
+    def _ensure_nonempty(self, stat_name: str) -> None:
+        """Raise ``StatisticsError`` when calculating ``stat_name`` on an empty ParamDict.
 
         Parameters
         ----------
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
+        stat_name : str
+            Name of the statistic being calculated.
 
         Raises
         ------
-        ValueError
-            If `stat_func` not found in the `statistics` module.
         StatisticsError
             If the ParamDict is empty.
         """
-        if stat_func not in ('sum', 'min', 'max') and not hasattr(statistics, stat_func):
-            raise ValueError('Given `stat_func` not found in the `statistics` module')
         if not self:
             raise statistics.StatisticsError(
-                'Cannot calculate `%s` as the ParamDict is empty', stat_func
+                f'Cannot calculate `{stat_name}` as the ParamDict is empty'
             )
 
-    def _calc_stat_all(self, stat_func: str) -> int | float:
-        """Calculate a statistic with all parameter values.
 
-        Supports sum, min, max, and any statistical function provided in the `statistics` module of
-        the standard library.
-
-        Parameters
-        ----------
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
-
-        Returns
-        -------
-        int or float
-        """
-        if stat_func in ('sum', 'min', 'max'):
-            res: int | float = _builtin_op[stat_func](self.values())
-        else:
-            res = getattr(statistics, stat_func)(self.values())
-
-        return res
-
-
-class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
-    """Custom subclass of `dict` to define parameters with 1-dim scalar keys.
+class ParamDict1D(
+    ParamDictBase[Elem1DT, ParamT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, ParamT]
+):
+    """Custom mapping data structure to define parameters with 1-dim scalar keys.
 
     Requires all keys to be unique scalars (such as `int`, `str`, `pd.Timestamp`, etc.) and all
     values to be `int` or `float`.
@@ -338,6 +239,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
 
     Raises
     ------
+    TypeError
+        If `mapping` is not a dict or dict-like mapping.
     TypeError
         If input includes key(s) that are not scalar (any iterable except string).
     TypeError
@@ -373,26 +276,6 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
 
     __slots__ = ('_key_name', '_value_name')
 
-    @overload
-    def __init__(
-        self,
-        mapping: None = None,
-        /,
-        *,
-        key_name: str | None = None,
-        value_name: str | None = None,
-    ) -> None: ...
-
-    @overload
-    def __init__(
-        self,
-        mapping: Mapping[Elem1DT, ParamT],
-        /,
-        *,
-        key_name: str | None = None,
-        value_name: str | None = None,
-    ) -> None: ...
-
     def __init__(
         self,
         mapping: Mapping[Elem1DT, ParamT] | None = None,
@@ -406,27 +289,17 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
 
         if mapping is None:
             mapping = {}
-            self._indexset: IndexSet1D[Elem1DT] = IndexSet1D(name=self.key_name)
+            indexset: IndexSet1D[Elem1DT] = IndexSet1D(name=self.key_name)
             """Index-set of 1-dim scalar keys."""
         else:
             if not isinstance(mapping, abc.Mapping):
                 raise TypeError('input should be a dict or dict-like mapping')
             try:
-                self._indexset = IndexSet1D(mapping, name=self.key_name)
+                indexset = IndexSet1D(mapping, name=self.key_name)
             except Exception as exc:
                 self._reraise_exc_from_indexset(exc, caller='IndexSet1D')
 
-        super().__init__(mapping, indexset=self._indexset)
-
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
+        super().__init__(mapping, indexset=indexset)
 
     def lookup(self, key: Elem1DT) -> ParamT | Literal[0]:
         """Get the parameter value for the specified key, or zero if it is not found.
@@ -447,16 +320,16 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.lookup('desk')
         0
         """
-        return super().get(key, 0)
+        return super().lookup(key)
 
     @classmethod
     def from_series(
         cls,
-        series: pd.Series[ParamT],
+        series: pd.Series[ParamValT],
         *,
         key_name: str | None = None,
         value_name: str | None = None,
-    ) -> ParamDict1D[Any, ParamT]:
+    ) -> ParamDict1D[Hashable, ParamValT]:
         """Create a ParamDict1D from a pandas Series.
 
         Parameters
@@ -519,7 +392,11 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
             key_name = str(series.index.name)
         if value_name is None and series.name is not None:
             value_name = str(series.name)
-        return cls(series.to_dict(), key_name=key_name, value_name=value_name)
+        return ParamDict1D(
+            series.to_dict(),
+            key_name=key_name,
+            value_name=value_name,
+        )
 
     @classmethod
     def from_dataframe(
@@ -530,7 +407,7 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         value_col: str,
         key_name: str | None = None,
         value_name: str | None = None,
-    ) -> ParamDict1D[Any, int | float]:
+    ) -> ParamDict1D[Hashable, int | float]:
         """Create a ParamDict1D from two columns of a pandas DataFrame.
 
         Parameters
@@ -586,39 +463,9 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         if df.empty:
             raise ValueError(f'{df.__class__.__name__} is empty')
         s = df.set_index(key_col, drop=False)[value_col]
-        k_name = key_name if key_name is not None else str(key_col)
-        v_name = value_name if value_name is not None else str(value_col)
-        return cast(
-            'ParamDict1D[Any, int | float]', cls.from_series(s, key_name=k_name, value_name=v_name)
-        )
-
-    def _calc_stat(self, stat_func: str) -> int | float:
-        """Calculate a statistic with all parameter values.
-
-        Supports sum, min, max, and any statistical function provided in the `statistics` module of
-        the standard library.
-
-        Parameters
-        ----------
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
-
-        Returns
-        -------
-        int or float
-
-        Raises
-        ------
-        ValueError
-            If `stat_func` not found in the `statistics` module.
-        StatisticsError
-            If the ParamDict is empty.
-        """
-        self._check_for_calc_stat(stat_func)
-        res = self._calc_stat_all(stat_func)
-
-        return res
+        k_name = key_name if key_name is not None else key_col
+        v_name = value_name if value_name is not None else value_col
+        return cls.from_series(s, key_name=k_name, value_name=v_name)
 
     def sum(self) -> ParamT:
         """Calculate the sum of parameter values.
@@ -638,7 +485,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.sum()
         118
         """
-        return cast('ParamT', self._calc_stat('sum'))
+        self._ensure_nonempty('sum')
+        return _sum_values(self.values())
 
     def min(self) -> ParamT:
         """Calculate the minimum of parameter values.
@@ -658,7 +506,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.min()
         3
         """
-        return cast('ParamT', self._calc_stat('min'))
+        self._ensure_nonempty('min')
+        return min(self.values())
 
     def max(self) -> ParamT:
         """Calculate the maximum of parameter values.
@@ -678,7 +527,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.max()
         100
         """
-        return cast('ParamT', self._calc_stat('max'))
+        self._ensure_nonempty('max')
+        return max(self.values())
 
     def mean(self) -> int | float:
         """Calculate the mean of parameter values.
@@ -698,7 +548,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.mean()
         29.5
         """
-        return self._calc_stat('mean')
+        self._ensure_nonempty('mean')
+        return statistics.mean(self.values())
 
     def median(self) -> int | float:
         """Calculate the median of parameter values.
@@ -718,7 +569,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.median()
         7.5
         """
-        return self._calc_stat('median')
+        self._ensure_nonempty('median')
+        return statistics.median(self.values())
 
     def median_high(self) -> ParamT:
         """Calculate the high median of parameter values.
@@ -738,7 +590,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.median_high()
         10
         """
-        return cast('ParamT', self._calc_stat('median_high'))
+        self._ensure_nonempty('median_high')
+        return statistics.median_high(self.values())
 
     def median_low(self) -> ParamT:
         """Calculate the low median of parameter values.
@@ -758,11 +611,14 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.median_low()
         5
         """
-        return cast('ParamT', self._calc_stat('median_low'))
+        self._ensure_nonempty('median_low')
+        return statistics.median_low(self.values())
 
 
-class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
-    """Custom subclass of `dict` to define parameters with N-dim tuple keys.
+class ParamDictND(
+    ParamDictBase[ElemNDT, ParamT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, ParamT]
+):
+    """Custom mapping data structure to define parameters with N-dim tuple keys.
 
     Requires all keys to be unique tuples of the same length, each containing 'N' scalars (such as
     `int`, `str`, `pd.Timestamp`, etc.) and all values to be `int` or `float`.
@@ -771,8 +627,8 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
     ----------
     mapping : dict or dict-like mapping, optional
         Input data to be encapsulated in the ParamDict.
-    key_names : sequence[str], optional
-        Names to refer to each dimension of N-dim tuple keys - not used internally but solely for
+    key_names : sequence of str, optional
+        Names to refer to each dimension of N-dim tuple keys - not used internally, and solely for
         user reference.
     value_name : str, optional
         Name to refer to parameter values - not used internally, and solely for user reference.
@@ -780,9 +636,13 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
     Raises
     ------
     TypeError
+        If `mapping` is not a dict or dict-like mapping.
+    TypeError
         If input includes key(s) that are not tuples.
     ValueError
         If input includes tuple keys of different lengths.
+    ValueError
+        If input includes tuple keys of length less than 2.
     TypeError
         If input includes values that are not int or float.
 
@@ -816,32 +676,12 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
 
     __slots__ = ('_key_names', '_value_name')
 
-    @overload
     def __init__(
         self,
-        mapping: None = None,
+        mapping: Mapping[Any, Any] | None = None,
         /,
         *,
-        key_names: Sequence[str] | None = None,
-        value_name: str | None = None,
-    ) -> None: ...
-
-    @overload
-    def __init__(
-        self,
-        mapping: Mapping[ElemNDT, ParamT],
-        /,
-        *,
-        key_names: Sequence[str] | None = None,
-        value_name: str | None = None,
-    ) -> None: ...
-
-    def __init__(
-        self,
-        mapping: Mapping[ElemNDT, ParamT] | None = None,
-        /,
-        *,
-        key_names: Sequence[str] | None = None,
+        key_names: SequenceNotStr[str] | None = None,
         value_name: str | None = None,
     ) -> None:
         self.key_names = key_names
@@ -849,27 +689,17 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
 
         if mapping is None:
             mapping = {}
-            self._indexset: IndexSetND[ElemNDT] = IndexSetND(names=self.key_names)
+            indexset: IndexSetND[ElemNDT] = IndexSetND(names=self.key_names)
             """Index-set of N-dim tuple keys."""
         else:
             if not isinstance(mapping, abc.Mapping):
                 raise TypeError('input should be a dict or dict-like mapping')
             try:
-                self._indexset = IndexSetND(mapping, names=self.key_names)
+                indexset = IndexSetND(mapping, names=self.key_names)
             except Exception as exc:
                 self._reraise_exc_from_indexset(exc, caller='IndexSetND')
 
-        super().__init__(mapping, indexset=self._indexset)
-
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
+        super().__init__(mapping, indexset=indexset)
 
     def lookup(
         self: ParamDictND[tuple[Unpack[Ts]], ParamT], *key: Unpack[Ts]
@@ -884,6 +714,13 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         -------
         int or float
 
+        Raises
+        ------
+        TypeError
+            If the key includes non-scalar(s).
+        ValueError
+            If the key length is not the same as that of N-dim tuple keys.
+
         Examples
         --------
         >>> demand = ParamDictND({('A', 'B'): 10, ('B', 'C'): 20, ('A', 'C'): 15, ('C', 'A'): 16})
@@ -892,20 +729,16 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.lookup('B', 'A')
         0
         """
-        if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
-            raise TypeError('lookup key must be scalars (no iterables except string)')
-        if len(key) != self._indexset._tuplelen:
-            raise ValueError('lookup key length must be the same as that of N-dim tuple keys')
-        return self.get(key, 0)
+        return DictNDMixin[tuple[Unpack[Ts]], ParamT].lookup(self, *key)
 
     @classmethod
     def from_series(
         cls,
-        series: pd.Series[ParamT],
+        series: pd.Series[ParamValT],
         *,
-        key_names: Sequence[str] | None = None,
+        key_names: SequenceNotStr[str] | None = None,
         value_name: str | None = None,
-    ) -> ParamDictND[tuple[Any, ...], ParamT]:
+    ) -> ParamDictND[tuple[Hashable, ...], ParamValT]:
         """Create a ParamDictND from a MultiIndex pandas Series.
 
         Parameters
@@ -974,8 +807,8 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
             )
         if value_name is None and series.name is not None:
             value_name = str(series.name)
-        return cls(
-            cast(Mapping[tuple[Any, ...], ParamT], series.to_dict()),
+        return ParamDictND(
+            dict(zip(series.index, series.to_dict().values(), strict=True)),
             key_names=key_names,
             value_name=value_name,
         )
@@ -985,11 +818,11 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         cls,
         df: pd.DataFrame,
         *,
-        key_cols: Sequence[str],
+        key_cols: SequenceNotStr[str],
         value_col: str,
-        key_names: Sequence[str] | None = None,
+        key_names: SequenceNotStr[str] | None = None,
         value_name: str | None = None,
-    ) -> ParamDictND[tuple[Any, ...], int | float]:
+    ) -> ParamDictND[tuple[Hashable, ...], int | float]:
         """Create a ParamDictND from key columns and a value column of a pandas DataFrame.
 
         Parameters
@@ -1013,6 +846,8 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         ------
         ValueError
             If the DataFrame is empty.
+        ValueError
+            If `key_cols` contains fewer than two column names.
         ValueError
             If the combination of `key_cols` contains duplicate rows.
         KeyError
@@ -1062,36 +897,26 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
             )
         s = df.set_index(cols, drop=False)[value_col]
         k_names = key_names if key_names is not None else list(map(str, cols))
-        v_name = value_name if value_name is not None else str(value_col)
-        return cast(
-            'ParamDictND[tuple[Any, ...], int | float]',
-            cls.from_series(s, key_names=k_names, value_name=v_name),
-        )
+        v_name = value_name if value_name is not None else value_col
+        return cls.from_series(s, key_names=k_names, value_name=v_name)
 
-    def _calc_stat(self, *pattern: Any, stat_func: str) -> int | float:
-        """Calculate a statistic with all parameter values or a subset based on wildcard pattern.
-
-        Supports sum, min, max, and any statistical function provided in the `statistics` module of
-        the standard library.
+    def _stat_values(self, stat_name: str, *pattern: Any) -> Collection[ParamT]:
+        """Return parameter values to aggregate (subset if ``pattern`` is given, else all).
 
         Parameters
         ----------
-        *pattern : Any, optional
-            For subsets, the pattern requires one value for each dimension of the N-dim tuple key.
-            The single-character string ``'*'`` (asterisk) can be used as a wildcard to represent
-            all possible values for a dimension.
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
+        stat_name : str
+            Name of the statistic being calculated.
+        *pattern : Any
+            Optional key pattern (with wildcards) selecting a subset of values.
 
         Returns
         -------
-        int or float
+        Collection of int or float
+            Parameter values to aggregate.
 
         Raises
         ------
-        ValueError
-            If `stat_func` not found in the `statistics` module.
         StatisticsError
             If the ParamDict is empty.
         TypeError
@@ -1101,219 +926,10 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         ValueError
             If the pattern has no wildcard or all wildcards.
         """
-        self._check_for_calc_stat(stat_func)
-        if stat_func in ('sum', 'min', 'max') and pattern:
-            res: int | float = _builtin_op[stat_func](self.subset_values(*pattern))
-        elif pattern:
-            try:
-                res = getattr(statistics, stat_func)(self.subset_values(*pattern))
-            except statistics.StatisticsError:
-                res = 0
-        else:
-            res = self._calc_stat_all(stat_func)
+        self._ensure_nonempty(stat_name)
+        return self._subset_values(*pattern) if pattern else self.values()
 
-        return res
-
-    # ---- sum overloads ----
-    @overload
-    def sum(self) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: _S1, __d2: Literal['*']
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: Literal['*'], __d2: _S2
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> ParamT | Literal[0]: ...
-
-    def sum(self, *pattern: Any) -> ParamT | Literal[0]:
+    def sum(self, *pattern: Hashable) -> ParamT | Literal[0]:
         """Calculate the sum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -1354,208 +970,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.sum('*', 'A')
         16
         """
-        return cast('ParamT | Literal[0]', self._calc_stat(*pattern, stat_func='sum'))
+        return _sum_values(vals) if (vals := self._stat_values('sum', *pattern)) else 0
 
-    # ---- min overloads ----
-    @overload
-    def min(self) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: _S1, __d2: Literal['*']
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: Literal['*'], __d2: _S2
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def min(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> ParamT | Literal[0]: ...
-
-    def min(self, *pattern: Any) -> ParamT | Literal[0]:
+    def min(self, *pattern: Hashable) -> ParamT | Literal[0]:
         """Calculate the minimum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -1596,208 +1013,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.min('*', 'A')
         16
         """
-        return cast('ParamT | Literal[0]', self._calc_stat(*pattern, stat_func='min'))
+        return min(vals) if (vals := self._stat_values('min', *pattern)) else 0
 
-    # ---- max overloads ----
-    @overload
-    def max(self) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: _S1, __d2: Literal['*']
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: Literal['*'], __d2: _S2
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def max(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> ParamT | Literal[0]: ...
-
-    def max(self, *pattern: Any) -> ParamT | Literal[0]:
+    def max(self, *pattern: Hashable) -> ParamT | Literal[0]:
         """Calculate the maximum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -1838,208 +1056,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.max('*', 'A')
         16
         """
-        return cast('ParamT | Literal[0]', self._calc_stat(*pattern, stat_func='max'))
+        return max(vals) if (vals := self._stat_values('max', *pattern)) else 0
 
-    # ---- mean overloads ----
-    @overload
-    def mean(self) -> int | float: ...  # numpydoc ignore=GL08
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: _S1, __d2: Literal['*']
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: Literal['*'], __d2: _S2
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def mean(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> int | float: ...
-
-    def mean(self, *pattern: Any) -> int | float:
+    def mean(self, *pattern: Hashable) -> int | float:
         """Calculate the mean of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -2080,208 +1099,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.mean('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='mean')
+        return statistics.mean(vals) if (vals := self._stat_values('mean', *pattern)) else 0
 
-    # ---- median overloads ----
-    @overload
-    def median(self) -> int | float: ...  # numpydoc ignore=GL08
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: _S1, __d2: Literal['*']
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: Literal['*'], __d2: _S2
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> int | float: ...
-
-    @overload
-    def median(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> int | float: ...
-
-    def median(self, *pattern: Any) -> int | float:
+    def median(self, *pattern: Hashable) -> int | float:
         """Calculate the median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -2322,208 +1142,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.median('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='median')
+        return statistics.median(vals) if (vals := self._stat_values('median', *pattern)) else 0
 
-    # ---- median_high overloads ----
-    @overload
-    def median_high(self) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: _S1, __d2: Literal['*']
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: Literal['*'], __d2: _S2
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_high(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> ParamT | Literal[0]: ...
-
-    def median_high(self, *pattern: Any) -> ParamT | Literal[0]:
+    def median_high(self, *pattern: Hashable) -> ParamT | Literal[0]:
         """Calculate the high median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -2564,208 +1185,13 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.median_high('*', 'A')
         16
         """
-        return cast('ParamT | Literal[0]', self._calc_stat(*pattern, stat_func='median_high'))
+        return (
+            statistics.median_high(vals)
+            if (vals := self._stat_values('median_high', *pattern))
+            else 0
+        )
 
-    # ---- median_low overloads ----
-    @overload
-    def median_low(self) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: _S1, __d2: Literal['*']
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2], ParamT], __d1: Literal['*'], __d2: _S2
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self: ParamDictND[tuple[_S1, _S2, _S3, _S4], ParamT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> ParamT | Literal[0]: ...
-
-    @overload
-    def median_low(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> ParamT | Literal[0]: ...
-
-    def median_low(self, *pattern: Any) -> ParamT | Literal[0]:
+    def median_low(self, *pattern: Hashable) -> ParamT | Literal[0]:
         """Calculate the low median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -2806,4 +1232,8 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.median_low('*', 'A')
         16
         """
-        return cast('ParamT | Literal[0]', self._calc_stat(*pattern, stat_func='median_low'))
+        return (
+            statistics.median_low(vals)
+            if (vals := self._stat_values('median_low', *pattern))
+            else 0
+        )

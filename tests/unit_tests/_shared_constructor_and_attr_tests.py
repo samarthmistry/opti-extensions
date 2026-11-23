@@ -199,7 +199,9 @@ def test_vardict_attr_vartype_attrerr(
 
 
 @pytest.mark.parametrize('indexset', [IndexSet1D(['A', 'B', 'C']), IndexSetND(range(2), range(2))])
-def test_vardict_isinstance_dict(model, add_vars_fn, add_vars_kwargs, indexset):
+def test_vardict_isinstance_mapping(model, add_vars_fn, add_vars_kwargs, indexset):
     v = add_vars_fn(model, indexset, **add_vars_kwargs)
-    assert isinstance(v, dict)
-    assert isinstance(v, abc.MutableMapping)
+    assert not isinstance(v, dict)
+    assert isinstance(v, abc.Mapping)
+    assert not isinstance(v, abc.MutableMapping)
+    assert list(v) == list(v.keys())

@@ -75,6 +75,8 @@ docs = [
 ]
 dev = [
     "ruff>=0.7.0",
+    "pyright>=1.1.390",
+    "pyrefly>=1.4.0",
     "prek>=0.3.0",
     "tox>=4.14.1",
     "tox-uv>=1.10.0",
@@ -95,7 +97,11 @@ version = { attr = "opti_extensions.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-opti_extensions = ["py.typed"]
+opti_extensions = ["py.typed", "*.pyi"]
+"opti_extensions.docplex" = ["*.pyi"]
+"opti_extensions.gurobipy" = ["*.pyi"]
+"opti_extensions.highspy" = ["*.pyi"]
+"opti_extensions.xpress" = ["*.pyi"]
 
 ###### ruff ######
 
@@ -125,7 +131,7 @@ docstring-code-format = true
 ###### codespell ######
 
 [tool.codespell]
-ignore-words-list = "ElemT,VarT,sav"
+ignore-words-list = "ElemT,VarT,sav,ND"
 
 ###### numpydoc ######
 
@@ -146,7 +152,6 @@ exclude = [
     "._setitem_slice",              # Dunder method impl
     "._get_repr_header",            # repr
     "._repr_pretty_",               # repr
-    "SupportsGetItem",              # Protocol
     "_RAISE_KEYERROR",              # Dummy
     ".name",                        # property
     ".names",                       # property
@@ -156,13 +161,9 @@ exclude = [
     "MinimalRepresentationPrinter", # protocol
 ]
 override_PR01 = [
-    "^Not supported by ", # _param_dicts.ParamDictBase.update, .fromkeys
-    #                     # _var_dicts.VarDictBase.pop, setdefault, .update, .fromkeys
     "^Solve a DOcplex model ", # _model_funcs.solve
 ]
 override_PR02 = [
-    "^Not supported by ", # _param_dicts.ParamDictBase.update, .fromkeys
-    #                     # _var_dicts.VarDictBase.pop, setdefault, .update, .fromkeys
     "^Solve a DOcplex model ", # _model_funcs.solve
 ]
 override_SS05 = [
@@ -182,7 +183,7 @@ warn_unreachable = true
 enable_error_code = ["deprecated"]
 
 [[tool.mypy.overrides]]
-module = ["docplex.mp.*"]
+module = ["docplex", "docplex.*", "cplex"]
 ignore_missing_imports = true
 
 # xpress (9.9+) and highspy (1.15+) ship py.typed / stubs with invalid stub syntax,
@@ -203,6 +204,85 @@ module = [
     "example_build_p_median",
 ]
 allow_redefinition = true
+
+###### pyright ######
+
+[tool.pyright]
+pythonVersion = "3.10"
+include = ["src", "tests/typing_tests"]
+extraPaths = ["src"]
+typeCheckingMode = "strict"
+useLibraryCodeForTypes = false
+reportDeprecated = "error"
+reportOverlappingOverload = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryTypeIgnoreComment = false
+reportMissingTypeStubs = false
+reportUnnecessaryIsInstance = false
+reportPrivateUsage = false
+
+[[tool.pyright.executionEnvironments]]
+root = "src/opti_extensions/docplex"
+reportInconsistentConstructor = false
+reportOptionalMemberAccess = false
+reportUnknownArgumentType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+
+[[tool.pyright.executionEnvironments]]
+root = "src/opti_extensions/gurobipy"
+reportInconsistentConstructor = false
+
+[[tool.pyright.executionEnvironments]]
+root = "src/opti_extensions/highspy"
+reportInconsistentConstructor = false
+reportOptionalMemberAccess = false
+reportUnknownArgumentType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+
+[[tool.pyright.executionEnvironments]]
+root = "src/opti_extensions/xpress"
+reportInconsistentConstructor = false
+reportOptionalMemberAccess = false
+reportUnknownArgumentType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+
+[[tool.pyright.executionEnvironments]]
+root = "tests/typing_tests"
+reportUnusedExpression = false
+reportUnusedVariable = false
+reportUnknownArgumentType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+
+###### pyrefly ######
+
+[tool.pyrefly]
+python-version = "3.10.0"
+project-includes = ["src", "tests/typing_tests"]
+replace-imports-with-any = [
+    "xpress",
+    "xpress.*",
+    "highspy",
+    "highspy.*",
+]
+ignore-missing-imports = [
+    "docplex.mp.*",
+    "xpress",
+    "xpress.*",
+    "highspy",
+    "highspy.*",
+]
+check-unannotated-defs = true
+
+[tool.pyrefly.errors]
+deprecated = "error"
 
 ###### pytest ######
 

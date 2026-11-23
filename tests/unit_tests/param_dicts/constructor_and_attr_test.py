@@ -63,6 +63,19 @@ def test_paramdictNd_init_elem_difflen(input):
 
 
 @pytest.mark.parametrize(
+    'input',
+    [
+        {(): 1},
+        {(1,): 1},
+        {(0,): 1, (1,): 2},
+    ],
+)
+def test_paramdictNd_init_tuplelen_lt_2(input):
+    with pytest.raises(ValueError):
+        ParamDictND(input)
+
+
+@pytest.mark.parametrize(
     'cls, input',
     [
         (ParamDict1D, {'A': 1, 'B': 'X'}),
@@ -198,8 +211,10 @@ def test_paramdict_init_valname_update_typeerr(cls, data, input):
 @pytest.mark.parametrize(
     '_input', ['paramdict1d_emp', 'paramdictNd_emp', 'paramdict1d_pop3', 'paramdictNd_pop3']
 )
-def test_paramdict_isinstance_dict(request, _input):
+def test_paramdict_isinstance_mapping(request, _input):
     input = request.getfixturevalue(_input)
 
-    assert isinstance(input, dict)
-    assert isinstance(input, abc.MutableMapping)
+    assert not isinstance(input, dict)
+    assert isinstance(input, abc.Mapping)
+    assert not isinstance(input, abc.MutableMapping)
+    assert list(input) == list(input.keys())

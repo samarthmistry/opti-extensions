@@ -18,7 +18,7 @@ Add variable(s)
 VarDict1D
 =========
 
-Custom subclass of `dict` to store DOcplex model variables with 1-dim scalar keys.
+Custom mapping to store DOcplex model variables with 1-dim scalar keys.
 
 .. autosummary::
    :toctree: ../auto_api/
@@ -66,7 +66,7 @@ Views
 VarDictND
 =========
 
-Custom subclass of `dict` to store DOcplex model variables with N-dim tuple keys.
+Custom mapping to store DOcplex model variables with N-dim tuple keys.
 
 .. autosummary::
    :toctree: ../auto_api/

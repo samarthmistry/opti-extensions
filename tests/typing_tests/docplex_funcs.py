@@ -6,7 +6,7 @@ from docplex.mp.model import Model
 from docplex.mp.solution import SolveSolution
 from typing_extensions import assert_type
 
-from opti_extensions._misc_types import SupportsWrite
+from opti_extensions._typing import SupportsWrite
 from opti_extensions.docplex import (
     print_problem_stats,
     print_solution_quality_stats,

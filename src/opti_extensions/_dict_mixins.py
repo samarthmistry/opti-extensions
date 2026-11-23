@@ -2,63 +2,128 @@
 # This file is part of the `opti-extensions` package, which is released under
 # the Apache Licence, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 
-"""Common methods for custom dict subclasses having IndexSet keys."""
+"""Common methods for custom mappings having IndexSet keys."""
 
 from __future__ import annotations
 
-from collections import abc
-from collections.abc import Sequence
+from collections.abc import (
+    Hashable,
+    ItemsView,
+    Iterable,
+    Iterator,
+    KeysView,
+    Mapping,
+    Sequence,
+    ValuesView,
+)
 from operator import itemgetter
-from typing import Any, Generic, Literal, NoReturn, Protocol, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, NoReturn, TypeVar, overload
 
-from ._index_sets import (
-    _S1,
-    _S2,
-    _S3,
-    _S4,
+from typing_extensions import Unpack
+
+from ._helpers import _validate_str_sequence
+from ._index_sets import IndexSet1D, IndexSetBase, IndexSetND
+from ._typing import (
+    DefaultT,
     Elem1DT,
     ElemNDT,
     ElemT,
-    IndexSetBase,
-    IndexSetND,
+    SequenceNotStr,
+    Ts,
+    ValT,
 )
 
-_KT_contra = TypeVar('_KT_contra', contravariant=True)
-_VT_co = TypeVar('_VT_co', covariant=True)
+if TYPE_CHECKING:
+    from ._typing import MinimalRepresentationPrinter
+
+IndexSetT = TypeVar('IndexSetT', bound=IndexSetBase[Any])
 
 
-class SupportsGetItem(Protocol[_KT_contra, _VT_co]):
-    def __contains__(self, __x: Any) -> bool: ...
-    def __getitem__(self, __key: _KT_contra) -> _VT_co: ...
+class DictBaseMixin(Mapping[ElemT, ValT], Generic[ElemT, ValT, IndexSetT]):
+    """Base mixin class to define common methods for custom mappings having IndexSet keys."""
 
+    _data: dict[ElemT, ValT]
+    _indexset: IndexSetT
 
-ValT = TypeVar('ValT')
-DefaultT = TypeVar('DefaultT')
+    def __getitem__(self, key: ElemT, /) -> ValT:
+        return self._data[key]
 
+    def __iter__(self) -> Iterator[ElemT]:
+        return iter(self._data)
 
-class DictBaseMixin(Generic[ElemT, ValT]):
-    """Base mixin class to define common methods for `dict` subclasses."""
+    def __len__(self) -> int:
+        return len(self._data)
 
-    _indexset: IndexSetBase[ElemT]
+    def __contains__(self, key: object, /) -> bool:
+        return key in self._data
 
-    def _raise_not_supported_err(self, method_name: str) -> NoReturn:
-        """Raise an attribute error for any unsupported method.
+    def __repr__(self) -> str:
+        return repr(self._data)
+
+    def keys(self) -> KeysView[ElemT]:
+        """Return a view object displaying the keys.
+
+        Returns
+        -------
+        KeysView
+        """
+        return self._data.keys()
+
+    def values(self) -> ValuesView[ValT]:
+        """Return a view object displaying the values.
+
+        Returns
+        -------
+        ValuesView
+        """
+        return self._data.values()
+
+    def items(self) -> ItemsView[ElemT, ValT]:
+        """Return a view object displaying key-value pairs.
+
+        Returns
+        -------
+        ItemsView
+        """
+        return self._data.items()
+
+    @overload
+    def get(self, key: ElemT, default: None = None, /) -> ValT | None: ...  # numpydoc ignore=GL08
+
+    @overload
+    def get(self, key: ElemT, default: ValT, /) -> ValT: ...  # numpydoc ignore=GL08
+
+    @overload
+    def get(self, key: ElemT, default: DefaultT, /) -> ValT | DefaultT: ...  # numpydoc ignore=GL08
+
+    def get(self, key: ElemT, default: DefaultT | None = None, /) -> ValT | DefaultT | None:
+        """Get the value for the specified key, or the default if not found.
 
         Parameters
         ----------
-        method_name : str
+        key : key
+        default : Any, optional
+
+        Returns
+        -------
+        Any
         """
-        raise AttributeError(f'`{method_name}` is not supported by {self.__class__.__name__}')
+        return self._data.get(key, default)
 
     def _reraise_exc_from_indexset(
         self, exception: Exception, /, *, caller: Literal['IndexSet1D', 'IndexSetND'] | None = None
     ) -> NoReturn:
-        """Do not cascade to indexset trace; modify it's exception message and spit it directly.
+        """Do not cascade to indexset trace; modify its exception message and re-raise it directly.
 
         Parameters
         ----------
         exception : Exception
         caller : str - "IndexSet1D" or "IndexSetND", optional
+
+        Raises
+        ------
+        Exception
+            Always; same type as `exception`, with a modified message.
         """
         msg = exception.args[0]
         msg = msg.replace('element', 'key')
@@ -70,8 +135,8 @@ class DictBaseMixin(Generic[ElemT, ValT]):
         raise exception.__class__(msg) from None
 
 
-class Dict1DMixin(DictBaseMixin[Elem1DT, ValT]):
-    """Mixin class to define common methods for `dict` subclasses with 1-dim scalar keys."""
+class Dict1DMixin(DictBaseMixin[Elem1DT, ValT, IndexSet1D[Elem1DT]]):
+    """Mixin class to define common methods for mappings with 1-dim scalar keys."""
 
     _key_name: str | None
     _value_name: str | None
@@ -84,7 +149,7 @@ class Dict1DMixin(DictBaseMixin[Elem1DT, ValT]):
 
         Returns
         -------
-        str
+        str or None
         """
         return self._key_name
 
@@ -104,7 +169,7 @@ class Dict1DMixin(DictBaseMixin[Elem1DT, ValT]):
 
         Returns
         -------
-        str
+        str or None
         """
         return self._value_name
 
@@ -123,13 +188,35 @@ class Dict1DMixin(DictBaseMixin[Elem1DT, ValT]):
         else:
             return f'{self.__class__.__name__}:'
 
+    def __repr__(self) -> str:
+        # Printable string representation.
+        return f'{self._get_repr_header()}\n{super().__repr__()}'
 
-class DictNDMixin(DictBaseMixin[ElemNDT, ValT], SupportsGetItem[ElemNDT, ValT]):
-    """Mixin class to define common methods for `dict` subclasses with N-dim scalar keys."""
+    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
+        # Pretty repr for IPython.
+        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
+        p.text(f'{self._get_repr_header()}\n')
+        p.pretty(dict(self))
+
+    def lookup(self, key: Elem1DT) -> ValT | Literal[0]:
+        """Get the value for the specified key, or zero if it is not found.
+
+        Parameters
+        ----------
+        key : key
+
+        Returns
+        -------
+        Any or ``0``
+        """
+        return self.get(key, 0)
+
+
+class DictNDMixin(DictBaseMixin[ElemNDT, ValT, IndexSetND[ElemNDT]]):
+    """Mixin class to define common methods for mappings with N-dim tuple keys."""
 
     _key_names: Sequence[str] | None
     _value_name: str | None
-    _indexset: IndexSetND[ElemNDT]
 
     @property
     def key_names(self) -> Sequence[str] | None:
@@ -139,21 +226,13 @@ class DictNDMixin(DictBaseMixin[ElemNDT, ValT], SupportsGetItem[ElemNDT, ValT]):
 
         Returns
         -------
-        sequence[str]
+        sequence of str or None
         """
         return self._key_names
 
     @key_names.setter
-    def key_names(self, new: Sequence[str] | None) -> None:
-        match new:
-            case None:
-                self._key_names = None
-            case str():
-                raise TypeError('`key_names` should be a sequence of strings')
-            case abc.Sequence() if all(isinstance(name, str) for name in new):
-                self._key_names = list(new)
-            case _:
-                raise TypeError('`key_names` should be a sequence of strings')
+    def key_names(self, new: SequenceNotStr[str] | None) -> None:
+        self._key_names = _validate_str_sequence(new, 'key_names')
 
     @property
     def value_name(self) -> str | None:
@@ -163,7 +242,7 @@ class DictNDMixin(DictBaseMixin[ElemNDT, ValT], SupportsGetItem[ElemNDT, ValT]):
 
         Returns
         -------
-        str
+        str or None
         """
         return self._value_name
 
@@ -182,206 +261,64 @@ class DictNDMixin(DictBaseMixin[ElemNDT, ValT], SupportsGetItem[ElemNDT, ValT]):
         else:
             return f'{self.__class__.__name__}:'
 
-    # 2D subset_keys overloads
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2], ValT], __d1: _S1, __d2: Literal['*']
-    ) -> list[tuple[_S1, _S2]]: ...
+    def __repr__(self) -> str:
+        # Printable string representation.
+        return f'{self._get_repr_header()}\n{super().__repr__()}'
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2], ValT], __d1: Literal['*'], __d2: _S2
-    ) -> list[tuple[_S1, _S2]]: ...
+    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
+        # Pretty repr for IPython.
+        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
+        p.text(f'{self._get_repr_header()}\n')
+        p.pretty(dict(self))
 
-    # 3D subset_keys overloads
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3]]: ...
+    def lookup(self: DictNDMixin[tuple[Unpack[Ts]], ValT], *key: Unpack[Ts]) -> ValT | Literal[0]:
+        """Get the value for the specified key, or zero if it is not found.
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3]]: ...
+        Parameters
+        ----------
+        *key : key
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> list[tuple[_S1, _S2, _S3]]: ...
+        Returns
+        -------
+        Any or ``0``
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3]]: ...
+        Raises
+        ------
+        TypeError
+            If the key includes non-scalar(s).
+        ValueError
+            If the key length is not the same as that of N-dim tuple keys.
+        """
+        if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
+            raise TypeError('lookup key must be scalars (no iterables except string)')
+        if len(key) != self._indexset._tuplelen:
+            raise ValueError('lookup key length must be the same as that of N-dim tuple keys')
+        return self.get(key, 0)
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> list[tuple[_S1, _S2, _S3]]: ...
+    def _subset_keys(self, *pattern: Any) -> list[ElemNDT]:
+        """Delegate key subsetting to the backing index-set.
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> list[tuple[_S1, _S2, _S3]]: ...
+        Parameters
+        ----------
+        *pattern : Any
+            Wildcard pattern with one entry per dimension.
 
-    # 4D subset_keys overloads
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
+        Returns
+        -------
+        list
+            Matching keys from ``_indexset``.
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
+        Raises
+        ------
+        Exception
+            Any exception from the index-set, re-raised with a modified message.
+        """
+        try:
+            return self._indexset._subset(*pattern)
+        except Exception as exc:
+            self._reraise_exc_from_indexset(exc)
 
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> list[tuple[_S1, _S2, _S3, _S4]]: ...
-
-    # 5D+ fallback
-    @overload
-    def subset_keys(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> list[ElemNDT]: ...
-
-    def subset_keys(self, *pattern: Any) -> list[ElemNDT]:  # type: ignore[misc]
+    def subset_keys(self, *pattern: Hashable) -> list[ElemNDT]:
         """Get a subset of the N-dim tuple keys of the Dict with a wildcard pattern.
 
         Parameters
@@ -406,211 +343,44 @@ class DictNDMixin(DictBaseMixin[ElemNDT, ValT], SupportsGetItem[ElemNDT, ValT]):
         ValueError
             If the pattern has no wildcard or all wildcards.
         """
-        try:
-            return self._indexset.subset(*pattern)
-        except Exception as exc:
-            self._reraise_exc_from_indexset(exc)
+        return self._subset_keys(*pattern)
 
-    # 2D subset_values overloads
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2], ValT], __d1: _S1, __d2: Literal['*']
-    ) -> list[ValT]: ...
+    def _subset_values(self, *pattern: Any) -> list[ValT]:
+        """Return Dict values for all keys matching the wildcard pattern.
 
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2], ValT], __d1: Literal['*'], __d2: _S2
-    ) -> list[ValT]: ...
+        Parameters
+        ----------
+        *pattern : Any
+            Wildcard pattern with one entry per dimension.
 
-    # 3D subset_values overloads
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> list[ValT]: ...
+        Returns
+        -------
+        list
+            Values corresponding to matching keys.
 
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> list[ValT]: ...
+        Raises
+        ------
+        LookupError
+            If the Dict is empty.
+        TypeError
+            If the pattern includes non-scalar(s).
+        ValueError
+            If the pattern is not the same as the length of N-dim tuple keys.
+        ValueError
+            If the pattern has no wildcard or all wildcards.
+        """
+        keys = self._subset_keys(*pattern)
+        match len(keys):
+            case 0:
+                res: list[ValT] = []
+            case 1:
+                res = [self[keys[0]]]
+            case _:
+                res = list(itemgetter(*keys)(self))
 
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> list[ValT]: ...
+        return res
 
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> list[ValT]: ...
-
-    # 4D subset_values overloads
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> list[ValT]: ...
-
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self: DictNDMixin[tuple[_S1, _S2, _S3, _S4], ValT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> list[ValT]: ...
-
-    # 5D+ fallback
-    @overload
-    def subset_values(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> list[ValT]: ...
-
-    def subset_values(self, *pattern: Any) -> list[ValT]:
+    def subset_values(self, *pattern: Hashable) -> list[ValT]:
         """Get Dict values for all keys that match the wildcard pattern.
 
         Parameters
@@ -635,13 +405,4 @@ class DictNDMixin(DictBaseMixin[ElemNDT, ValT], SupportsGetItem[ElemNDT, ValT]):
         ValueError
             If the pattern has no wildcard or all wildcards.
         """
-        keys = self.subset_keys(*pattern)
-        match len(keys):
-            case 0:
-                res: list[ValT] = []
-            case 1:
-                res = [self[keys[0]]]
-            case _:
-                res = list(itemgetter(*keys)(self))
-
-        return res
+        return self._subset_values(*pattern)

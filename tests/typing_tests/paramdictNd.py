@@ -31,7 +31,7 @@ assert_type(
     ParamDictND({('A', 1): 10, ('B', 1): 20, ('A', 2): 15}), ParamDictND[tuple[str, int], int]
 )
 assert_type(
-    ParamDictND({('A', 1): 1.0, ('B', 1): 2.0, ('A', 2): 15}), ParamDictND[tuple[str, int], float]
+    ParamDictND({('A', 1): 1.0, ('B', 1): 2.0, ('A', 2): 15.0}), ParamDictND[tuple[str, int], float]
 )
 
 assert_type(
@@ -100,23 +100,26 @@ assert_type(p_empty, ParamDictND[tuple[str, int], float])
 
 # Positive checks: Covariant Mapping initialization
 d_nd: dict[tuple[str, int], int] = {('A', 1): 10}
-p_nd_float: ParamDictND[tuple[str, int], float] = ParamDictND(d_nd)
+p_nd_float: ParamDictND[tuple[str, int], float] = ParamDictND[tuple[str, int], float](d_nd)
 assert_type(p_nd_float, ParamDictND[tuple[str, int], float])
 
-# Positive checks: Mapping / MutableMapping assignability
+# Positive checks: Mapping assignability
 p_2d = ParamDictND({('A', 1): 10, ('B', 2): 20})
 m_nd: Mapping[tuple[str, int], int] = p_2d
-mut_m_nd: MutableMapping[tuple[str, int], int] = p_2d
 
 # Positive checks: Supported dict methods
 assert_type(p_2d.pop(('A', 1)), int)
 assert_type(p_2d.popitem(), tuple[tuple[str, int], int])
 assert_type(p_2d.setdefault(('C', 3), 30), int)
+p_2d['C', 3] = 30
+del p_2d['C', 3]
 p_2d.clear()
 
 # Positive checks: Exact arity lookup
 p_num = ParamDictND({('A', 1): 10, ('B', 2): 20})
-assert_type(p_num.lookup('A', 1), int | Literal[0])
+lookup_int: int = p_num.lookup('A', 1)
+p_f_nd = ParamDictND({('A', 1): 1.5, ('B', 2): 2.5})
+assert_type(p_f_nd.lookup('A', 1), float | Literal[0])
 
 # Positive checks: Subset keys and values
 assert_type(p_num.subset_keys('*', 1), list[tuple[str, int]])
@@ -126,33 +129,52 @@ assert_type(p_num.subset_values('A', '*'), list[int])
 
 # Positive checks: Value-type-preserving aggregations (0-arg and wildcard)
 assert_type(p_num.sum(), int)
-assert_type(p_num.sum('*', 1), int | Literal[0])
+sum_int: int = p_num.sum('*', 1)
+assert_type(p_f_nd.sum('*', 1), float | Literal[0])
 assert_type(p_num.min(), int)
-assert_type(p_num.min('A', '*'), int | Literal[0])
+min_int: int = p_num.min('A', '*')
+assert_type(p_f_nd.min('A', '*'), float | Literal[0])
 assert_type(p_num.max(), int)
-assert_type(p_num.max('*', 1), int | Literal[0])
+max_int: int = p_num.max('*', 1)
+assert_type(p_f_nd.max('*', 1), float | Literal[0])
 assert_type(p_num.mean(), int | float)
 assert_type(p_num.mean('*', 1), int | float)
 assert_type(p_num.median(), int | float)
 assert_type(p_num.median_high(), int)
 assert_type(p_num.median_low(), int)
 
-# Negative checks: Unsupported dict methods flagged with deprecated / call-overload / operator
-p_num.copy()  # type: ignore[call-overload]
-p_num.update({('A', 1): 2})  # type: ignore[call-overload]
-ParamDictND.fromkeys([('A', 1)])  # type: ignore[deprecated,call-overload]
-p_num |= {('A', 1): 2}  # type: ignore[deprecated,arg-type]
-_ = p_num | {('A', 1): 2}  # type: ignore[deprecated]
-_ = {('A', 1): 2} | p_num  # type: ignore[deprecated]
+# Positive checks: 5D+ wildcard queries accepted when arity >= 5
+p_5d = ParamDictND({('A', 1, 2, 3, 4): 1.5})
+assert_type(p_5d.sum('A', '*', '*', '*', '*'), float | Literal[0])
+
+# Negative checks: Composition blocks dict / MutableMapping assignment & unsupported dict methods
+d_nd_bad: dict[tuple[str, int], int] = p_num  # type: ignore[assignment]
+mut_m_nd: MutableMapping[tuple[str, int], int] = p_num  # type: ignore[assignment]
+p_num.copy()  # type: ignore[attr-defined]
+p_num.update({('A', 1): 2})  # type: ignore[attr-defined]
+ParamDictND.fromkeys([('A', 1)])  # type: ignore[attr-defined]
+_ = p_num | {('A', 1): 2}  # type: ignore[operator]
+_ = {('A', 1): 2} | p_num  # type: ignore[operator]
 
 # Negative checks: Wrong arity lookup
 p_num.lookup('A')  # type: ignore[call-arg]
 p_num.lookup('A', 1, 2)  # type: ignore[call-arg]
 
-# Negative checks: Invalid wildcard patterns
+# Negative checks: Invalid wildcard patterns, unhashable & 0/1-tuple traps & 5D+ arity trap
+ParamDictND({([1, 2], 'a'): 1})  # type: ignore[type-var]
+_flag: bool = True
+if _flag:
+    ParamDictND({(): 1})  # type: ignore[deprecated]
+if _flag:
+    ParamDictND({('a',): 1})  # type: ignore[deprecated]
 p_2d_int = ParamDictND({(1, 2): 10})
-p_2d_int.subset_keys('*', '*')  # type: ignore[call-overload]
-p_num.subset_keys('A', 1)  # type: ignore[call-overload]
+if _flag:
+    p_2d_int.subset_keys('*', '*')  # type: ignore[deprecated]
+p_num.subset_keys('A', 'wrong')  # type: ignore[call-overload]
 p_num.subset_keys('A')  # type: ignore[call-overload]
-p_num.subset_values('A', 1)  # type: ignore[call-overload]
-p_num.sum('A', 1)  # type: ignore[call-overload]
+p_num.subset_values(123, '*')  # type: ignore[call-overload]
+p_num.sum('A', 'wrong')  # type: ignore[call-overload]
+p_num.sum(1, 2, 3, 4, 5)  # type: ignore[call-overload]
+
+# Negative checks: In-place union blocked (checked last so p_num is not widened earlier)
+p_num |= {('A', 1): 2}  # type: ignore[operator]

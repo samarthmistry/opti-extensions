@@ -50,6 +50,8 @@ def test_to_indexset_pass(input, expected):
     [
         (pd.Series(range(3)), None, 'name'),
         (pd.Series(range(3), name='ABC'), 'ABC', 'name'),
+        (pd.DataFrame(['WH-A', 'WH-B']), '0', 'name'),
+        (pd.DataFrame(['WH-A', 'WH-B'], columns=[None]), None, 'name'),
         (pd.DataFrame({'ABC': (0, 1, 2)}), 'ABC', 'name'),
         (pd.DataFrame({'A': (0, 1, 2), 'B': ('X', 'Y', 'Z')}), ['A', 'B'], 'names'),
         (pd.Series(range(3), name='VAL').rename_axis(['IDX'], axis=0).index, 'IDX', 'name'),

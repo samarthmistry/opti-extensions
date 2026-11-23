@@ -45,7 +45,7 @@ jobs:
 
       - name: Commit and push file changes from Ruff
         run: |
-          git add '**/*.py'
+          git add '**/*.py' '**/*.pyi'
           if ! git diff --staged --quiet; then
             git config --local user.email "github-actions[bot]@users.noreply.github.com"
             git config --local user.name "github-actions[bot]"
@@ -63,7 +63,19 @@ jobs:
         # Will FAIL if any error is found
         run: |
           mypy src tests/typing_tests examples/model_building
+          mypy src/opti_extensions/_dict_mixins.py src/opti_extensions/_index_sets.py src/opti_extensions/_param_dicts.py src/opti_extensions/docplex/_var_dicts.py src/opti_extensions/docplex/_var_funcs.py src/opti_extensions/gurobipy/_var_dicts.py src/opti_extensions/gurobipy/_var_funcs.py src/opti_extensions/highspy/_var_dicts.py src/opti_extensions/highspy/_var_funcs.py src/opti_extensions/xpress/_var_dicts.py src/opti_extensions/xpress/_var_funcs.py
           mypy tests/typing_tests/clean_import_no_pandas.py
+          PYTHONPATH=src stubtest --mypy-config-file pyproject.toml opti_extensions._dict_mixins opti_extensions._index_sets opti_extensions._param_dicts opti_extensions.docplex._var_dicts opti_extensions.docplex._var_funcs opti_extensions.gurobipy._var_dicts opti_extensions.gurobipy._var_funcs opti_extensions.highspy._var_dicts opti_extensions.highspy._var_funcs opti_extensions.xpress._var_dicts opti_extensions.xpress._var_funcs
+
+      - name: Static type check with pyright
+        # Will FAIL if any error is found
+        run: |
+          pyright
+          PYTHONPATH="$(python -c 'import os, sysconfig; print(os.pathsep.join(["src", sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))')" pyright --verifytypes opti_extensions --ignoreexternal
+
+      - name: Static type check with pyrefly
+        # Will FAIL if any error is found
+        run: pyrefly check
 
       - name: Generate coverage report from unit tests
         # Will FAIL if measured coverage is below 100%

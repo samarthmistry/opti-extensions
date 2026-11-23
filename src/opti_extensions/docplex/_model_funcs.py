@@ -14,10 +14,10 @@ from docplex.mp.model import Model
 from docplex.mp.solution import SolveSolution
 from typing_extensions import Unpack
 
-from .._misc_types import SupportsWrite
+from .._typing import SupportsWrite
 
 if TYPE_CHECKING:
-    from cplex import ParameterSet  # type: ignore[import-untyped]
+    from cplex import ParameterSet
     from docplex.mp.context import Context
     from docplex.mp.params.parameters import ParameterGroup, RootParameterGroup
 
@@ -46,7 +46,7 @@ def print_problem_stats(model: Model) -> None:
     --------
     print_solution_quality_stats : For printing quality statistics of the incumbent solution.
     """
-    cplex = model.get_cplex()
+    cplex: Any = model.get_cplex()
     if cplex.get_problem_name() != model.name:
         cplex.set_problem_name(model.name)
     print(cplex.get_stats())
@@ -67,7 +67,8 @@ def print_solution_quality_stats(model: Model) -> None:
     if model.solution is None:
         print(f'Model `{model.name}` has no incumbent solution.')
     else:
-        print(model.get_cplex().solution.get_quality_metrics())
+        cplex: Any = model.get_cplex()
+        print(cplex.solution.get_quality_metrics())
 
 
 def solve(model: Model, **kwargs: Unpack[_SolveKwargs]) -> SolveSolution | None:
@@ -96,7 +97,7 @@ def solve(model: Model, **kwargs: Unpack[_SolveKwargs]) -> SolveSolution | None:
         By default, `solve` typically resumes from the point where the previous optimizer solve
         ended, if any. Setting this flag to ``True`` forces a clean restart.
     context : docplex.mp.context.Context, optional
-        Context instance to be used in instead of the context the model was built with.
+        Context instance to be used instead of the context the model was built with.
     cplex_parameters : docplex.mp.params.parameters.RootParameterGroup or dict, optional
         A set of CPLEX parameters to use instead of the parameters defined as
         `context.cplex_parameters`, in one of the following forms:
@@ -116,7 +117,7 @@ def solve(model: Model, **kwargs: Unpack[_SolveKwargs]) -> SolveSolution | None:
           but recommended only when the model has been thoroughly tested.
 
         Default is ``'std'``.
-    parameter_sets : Iterable[ParameterSet], optional
+    parameter_sets : iterable of ParameterSet, optional
         An iterable of `ParameterSet` to be used with multi-objective optimization only. See the
         `create_parameter_sets` method of `docplex.mp.model.Model`.
 
@@ -124,6 +125,11 @@ def solve(model: Model, **kwargs: Unpack[_SolveKwargs]) -> SolveSolution | None:
     -------
     docplex.mp.solution.SolveSolution or None
         DOcplex model solution if the optimizer managed to find a feasible solution, else None.
+
+    Raises
+    ------
+    TypeError
+        If `model` is not a DOcplex model.
 
     See Also
     --------
@@ -142,9 +148,13 @@ def solve(model: Model, **kwargs: Unpack[_SolveKwargs]) -> SolveSolution | None:
         out = False
     to_log = out not in (False, '0', None)
 
+    div_len = 85
+    cplex: Any = None
+    stream: Any = None
+    to_reopen = False
     if to_log:
-        div_len = 85
-        cplex = model.get_cplex()
+        _cplex: Any = model.get_cplex()
+        cplex = _cplex
 
         # Get the output stream that will be used by DOcplex
         model.context.update_key_value('log_output', out)
@@ -162,10 +172,10 @@ def solve(model: Model, **kwargs: Unpack[_SolveKwargs]) -> SolveSolution | None:
 
     # Don't close the output stream; hand it over to `model.solve`
     solve_setting = stream if to_log else None
-    # Remove if stream is in `kwargs` since we're handing it through an explicit argument
-    kwargs.pop('log_output', None)
+    # Override `log_output` in `kwargs` since we're handing it through the computed stream
+    solve_kwargs: dict[str, Any] = {**kwargs, 'log_output': solve_setting}
     # Invoke the actual method
-    solution = model.solve(log_output=solve_setting, **kwargs)
+    solution = model.solve(**solve_kwargs)
 
     if to_log:
         # `model.solve` auto-closes stream objects, so reopen
@@ -204,8 +214,8 @@ def runseeds(
     ----------
     model : docplex.mp.model.Model
         DOcplex model.
-    count : int
-        The number of times to solve the model, by default `30` (same as CPLEX).
+    count : int, optional
+        The number of times to solve the model, by default ``30`` (same as CPLEX).
     log_output : True or str or stream object, optional
         Log output switch, in one of the following forms:
 
@@ -215,14 +225,20 @@ def runseeds(
         * Stream object (a file-like object with a write method and a flush method): Log is output
           to the stream object.
 
-        Default is True.
+        Default is ``True``.
 
     Raises
     ------
+    TypeError
+        If `model` is not a DOcplex model.
     ValueError
         If the DOcplex model is not mixed-integer (MILP, MIQP, MIQCP).
     ValueError
-        If count is not a positive number.
+        If count is not a positive integer.
+    ValueError
+        If `log_output` is ``False``, ``'0'`` or ``None``.
+    TypeError
+        If `log_output` is not ``True``, a str or a stream object.
     """
     if not isinstance(model, Model):
         raise TypeError('`model` should be docplex.mp.model.Model')
@@ -252,7 +268,7 @@ def runseeds(
 
     # Invoke the runseeds procedure
     model.apply_parameters()
-    cplex = model.get_cplex()
+    cplex: Any = model.get_cplex()
     cplex.runseeds(cnt=count)
 
     # Close stream if it's a file created by DOcplex (when log_output='filepath')

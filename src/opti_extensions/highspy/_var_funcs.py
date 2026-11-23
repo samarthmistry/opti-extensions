@@ -7,22 +7,31 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal, overload
+from typing import Any, Literal
 
-from highspy import Highs, HighsVarType, kHighsInf
-from highspy.highs import highs_var
+from highspy import Highs, HighsVarType, kHighsInf  # pyright: ignore[reportAttributeAccessIssue]
 
-from .._index_sets import Elem1DT, ElemNDT, IndexSet1D, IndexSetND
-from .._misc_types import _AttrT
-from .._param_dicts import ParamDict1D, ParamDictND, ParamT
+from .._index_sets import IndexSet1D, IndexSetND
+from .._param_dicts import ParamDict1D, ParamDictND
+from .._typing import (
+    AttrT,
+    Elem1DT,
+    ElemNDT,
+    ElemNDU,
+    LbParamT,
+    ObjParamT,
+    ParamT,
+    SequenceNotStr,
+    UbParamT,
+)
 from ._var_dicts import VarDict1D, VarDictND
 
 
 def _paramdictNd_as_attr(
     indexset: IndexSetND[ElemNDT],
-    attr: ParamDictND[ElemNDT, ParamT],
+    attr: ParamDictND[ElemNDU, ParamT],
     attr_type: Literal['lb', 'ub', 'obj'],
-) -> ParamDictND[ElemNDT, ParamT]:
+) -> ParamDictND[ElemNDU, ParamT]:
     """Use ParamDictND as highspy variable attribute.
 
     Parameters
@@ -53,23 +62,23 @@ def _paramdictNd_as_attr(
 
 def _preprocess_attr(
     indexset: IndexSet1D[Elem1DT] | IndexSetND[ElemNDT],
-    attr: _AttrT,
+    attr: AttrT,
     attr_type: Literal['lb', 'ub', 'obj'],
-) -> _AttrT:
+) -> AttrT:
     """Preprocess highspy variable attribute.
 
     Parameters
     ----------
     indexset : IndexSet1D or IndexSetND
         Index-set for defining the variables.
-    attr : int or float or Sequence or Mapping or ParamDict
+    attr : int or float or sequence or Mapping or ParamDict
         Variable attribute.
     attr_type : str
         Attribute type, ``'lb'`` or ``'ub'`` or ``'obj'``.
 
     Returns
     -------
-    int or float or Sequence or Mapping or ParamDict
+    int or float or sequence or Mapping or ParamDict
         The highspy variable attribute for the `Highs.addVariables` method.
 
     Raises
@@ -96,84 +105,31 @@ def _preprocess_attr(
         return attr
 
 
-@overload
-def addVariables(  # numpydoc ignore=GL08
-    model: Highs,
-    indexset: IndexSet1D[Elem1DT],
-    lb: int
-    | float
-    | Sequence[int | float]
-    | ParamDict1D[Elem1DT, ParamT]
-    | Mapping[Elem1DT, int | float] = ...,
-    ub: int
-    | float
-    | Sequence[int | float]
-    | ParamDict1D[Elem1DT, ParamT]
-    | Mapping[Elem1DT, int | float] = ...,
-    obj: int
-    | float
-    | Sequence[int | float]
-    | ParamDict1D[Elem1DT, ParamT]
-    | Mapping[Elem1DT, int | float] = ...,
-    type: HighsVarType = ...,
-    name: Sequence[str] | None = ...,
-    name_prefix: str | None = ...,
-) -> VarDict1D[Elem1DT, highs_var]: ...
-
-
-@overload
-def addVariables(  # numpydoc ignore=GL08
-    model: Highs,
-    indexset: IndexSetND[ElemNDT],
-    lb: int
-    | float
-    | Sequence[int | float]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[ElemNDT, int | float] = ...,
-    ub: int
-    | float
-    | Sequence[int | float]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[ElemNDT, int | float] = ...,
-    obj: int
-    | float
-    | Sequence[int | float]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[ElemNDT, int | float] = ...,
-    type: HighsVarType = ...,
-    name: Sequence[str] | None = ...,
-    name_prefix: str | None = ...,
-) -> VarDictND[ElemNDT, highs_var]: ...
-
-
 def addVariables(
     model: Highs,
     indexset: IndexSet1D[Elem1DT] | IndexSetND[ElemNDT],
     lb: int
     | float
     | Sequence[int | float]
-    | Mapping[Elem1DT, int | float]
-    | Mapping[ElemNDT, int | float]
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT] = 0.0,
+    | Mapping[Any, int | float]
+    | ParamDict1D[Any, LbParamT]
+    | ParamDictND[Any, LbParamT] = 0.0,
     ub: int
     | float
     | Sequence[int | float]
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[Elem1DT, int | float]
-    | Mapping[ElemNDT, int | float] = kHighsInf,
+    | ParamDict1D[Any, UbParamT]
+    | ParamDictND[Any, UbParamT]
+    | Mapping[Any, int | float] = kHighsInf,
     obj: int
     | float
     | Sequence[int | float]
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[Elem1DT, int | float]
-    | Mapping[ElemNDT, int | float] = 0.0,
+    | ParamDict1D[Any, ObjParamT]
+    | ParamDictND[Any, ObjParamT]
+    | Mapping[Any, int | float] = 0.0,
     type: HighsVarType = HighsVarType.kContinuous,
-    name: Sequence[str] | None = None,
+    name: SequenceNotStr[str] | None = None,
     name_prefix: str | None = None,
-) -> VarDict1D[Elem1DT, highs_var] | VarDictND[ElemNDT, highs_var]:
+) -> VarDict1D[Elem1DT] | VarDictND[ElemNDT]:
     """Create and add multiple variables (corresponding to an index-set) to the highspy model.
 
     This function extends highspy's `Highs.addVariables` method by wrapping it and returning
@@ -193,9 +149,8 @@ def addVariables(
 
         * A number - if all variables share the same lower bound.
         * A sequence of numbers - one for each variable.
-        * A dict/ParamDict - with keys following the same structute as the index-set elements and
-          values representing the lower bound; will fallback to the default for index-set elements
-          not found in dict/ParamDict keys.
+        * A dict/ParamDict - with keys following the same structure as the index-set elements and
+          values representing the lower bound; must contain keys for all index-set elements.
 
         Default is ``0.0``.
     ub : int or float or sequence or dict or ParamDict, optional
@@ -203,22 +158,21 @@ def addVariables(
 
         * A number - if all variables share the same upper bound.
         * A sequence of numbers - one for each variable.
-        * A dict/ParamDict - with keys following the same structute as the index-set elements and
-          values representing the upper bound; will fallback to the default for index-set elements
-          not found in dict/ParamDict keys.
+        * A dict/ParamDict - with keys following the same structure as the index-set elements and
+          values representing the upper bound; must contain keys for all index-set elements.
 
-        Default is ``infinity`` for other types.
+        Default is ``infinity``.
     obj : int or float or sequence or dict or ParamDict, optional
         Objective coefficient, in one of the following forms:
 
         * A number - if all variables share the same objective coefficient.
         * A sequence of numbers - one for each variable.
-        * A dict/ParamDict - with keys following the same structute as the index-set elements and
-          values representing the objective coefficient; will fallback to the default for index-set
-          elements not found in dict/ParamDict keys.
+        * A dict/ParamDict - with keys following the same structure as the index-set elements and
+          values representing the objective coefficient; must contain keys for all index-set
+          elements.
 
         Default is ``0.0``.
-    type : HighsVarType, optional
+    type : highspy.HighsVarType, optional
         Variable type, in one of the following forms:
 
         * ``HighsVarType.kContinuous``
@@ -232,8 +186,8 @@ def addVariables(
 
         Default is ``None``.
     name_prefix : str, optional
-        Prefix for variable names if argument name not provided, by default None.  Constructed name
-        will be name_prefix + index. It will also be used as the ``value_name`` attribute of
+        Prefix for variable names if argument name not provided, by default ``None``. Constructed
+        name will be name_prefix + index. It will also be used as the ``value_name`` attribute of
         VarDict1D/VarDictND.
 
     Returns
@@ -242,8 +196,14 @@ def addVariables(
 
     Raises
     ------
+    TypeError
+        If `model` is not a highspy.Highs, or `indexset` is neither IndexSet1D nor IndexSetND,
+        or a ParamDict attribute does not match the index-set dimensionality.
     ValueError
-        If the index-set is empty.
+        If the index-set is empty, or a ParamDictND attribute and the index-set have tuple
+        elements of different lengths.
+    KeyError
+        If `lb`, `ub`, or `obj` is a dict or ParamDict missing any index-set element.
 
     Examples
     --------
@@ -273,7 +233,7 @@ def addVariables(
     """
     if not isinstance(model, Highs):
         raise TypeError('`model` should be highspy.Highs')
-    if not isinstance(indexset, IndexSet1D | IndexSetND):
+    if not isinstance(indexset, IndexSet1D) and not isinstance(indexset, IndexSetND):
         raise TypeError('`indexset` should be either IndexSet1D or IndexSetND')
     if not indexset:
         raise ValueError(f'{indexset.__class__.__name__} is empty')

@@ -7,6 +7,7 @@
 import pytest
 
 from opti_extensions import IndexSet1D, IndexSetND
+from opti_extensions._index_sets import IndexSetBase
 
 from ..helper_indexset import assert_not_mutated, assert_sets_same
 
@@ -80,3 +81,9 @@ def test_tupleset_reverse_clears_index_groups():
     ts.reverse()
     assert not ts._index_groups
     assert ts.subset(0, '*') == [(0, 2), (0, 1), (0, 0)]
+
+
+def test_indexset_base_sort():
+    s = IndexSetBase([2, 0, 1])
+    s.sort()
+    assert s._list == [0, 1, 2]

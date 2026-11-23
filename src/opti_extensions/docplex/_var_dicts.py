@@ -6,64 +6,64 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from collections.abc import Hashable, Mapping
+from typing import Any, Literal, cast, final
 
+import docplex.mp.dvar as _dvar
 from docplex.mp.dvar import Var
 from docplex.mp.linear import LinearExpr, ZeroExpr
 from docplex.mp.model import Model
 from docplex.mp.quad import QuadExpr
 from docplex.mp.vartype import VarType
-from typing_extensions import Never, TypeVarTuple, Unpack, deprecated
+from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin
-from .._index_sets import (
-    _S1,
-    _S2,
-    _S3,
-    _S4,
+from .._dict_mixins import Dict1DMixin, DictNDMixin, IndexSetT
+from .._index_sets import IndexSet1D, IndexSetND
+from .._param_dicts import ParamDict1D, ParamDictND
+from .._typing import (
     Elem1DT,
     ElemNDT,
     ElemT,
-    IndexSet1D,
-    IndexSetBase,
-    IndexSetND,
+    ParamT,
+    Ts,
 )
-from .._param_dicts import ParamDict1D, ParamDictND, ParamT
 from .._var_dict_base import VarDictBase, _validate_for_dot_1d, _validate_for_dot_Nd
 
-if TYPE_CHECKING:
-    from .._misc_types import MinimalRepresentationPrinter
 
-VarT = TypeVar('VarT', bound=Var)
-Ts = TypeVarTuple('Ts')
-
-
-class VarDictCore(VarDictBase[ElemT, VarT]):
-    """Base class for custom subclasses of `dict` to define DOcplex model variables.
+class VarDictCore(VarDictBase[ElemT, _dvar.Var, IndexSetT]):
+    """Base class for custom mappings to define DOcplex model variables.
 
     Provides runtime type checks to ensure variables are `docplex.mp.dvar.Var` objects.
 
     Parameters
     ----------
-    docpx_var_dict : dict
-        Dictionary of variable objects associated with the DOcplex model.
+    docpx_var_dict : dict or VarDict
+        Mapping of variable objects associated with the DOcplex model.
     indexset : IndexSetBase
-        Keys of dictionary encapsulated in an IndexSet.
+        Keys of mapping encapsulated in an IndexSet.
     model : docplex.mp.model.Model
         DOcplex model associated with the variable objects.
     vartype : docplex.mp.vartype.VarType
         Type corresponding to the variable objects.
+
+    Raises
+    ------
+    TypeError
+        If `docpx_var_dict` is not a dict or VarDict, or if any value is not a
+        `docplex.mp.dvar.Var` object.
+    ValueError
+        If `docpx_var_dict` is empty, or if the elements of `indexset` and the keys of
+        `docpx_var_dict` are not the same.
     """
 
     __slots__ = ('_model', '_vartype')
 
     def __init__(
         self,
-        docpx_var_dict: dict[ElemT, VarT],
+        docpx_var_dict: Mapping[ElemT, Var],
         /,
         *,
-        indexset: IndexSetBase[ElemT],
+        indexset: IndexSetT,
         model: Model,
         vartype: VarType,
     ) -> None:
@@ -95,15 +95,24 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
         return self._vartype
 
     @staticmethod
-    def _validate_docpx_var_dict(docpx_var_dict: dict[ElemT, VarT]) -> None:
-        """Validate that the input is a populated dict of DOcplex variables.
+    def _validate_docpx_var_dict(docpx_var_dict: Mapping[ElemT, Var]) -> None:
+        """Validate that the input is a populated dict or VarDict of DOcplex variables.
 
         Parameters
         ----------
-        docpx_var_dict : dict
-            Input dictionary for VarDict.
+        docpx_var_dict : dict or VarDict
+            Input mapping for VarDict.
+
+        Raises
+        ------
+        TypeError
+            If the input is not a dict or VarDict.
+        ValueError
+            If the input is empty.
+        TypeError
+            If any of the values is not a `docplex.mp.dvar.Var` object.
         """
-        if not isinstance(docpx_var_dict, dict):
+        if not isinstance(docpx_var_dict, (dict, VarDictBase)):
             raise TypeError('input should be a dict')
         if not docpx_var_dict:
             raise ValueError('dict should be populated')
@@ -111,15 +120,18 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
             raise TypeError('dict values should be docplex.mp.dvar.Var objects')
 
 
-class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # numpydoc ignore=PR02
-    """Custom subclasses of `dict` to define DOcplex model variables with 1-dim scalar keys.
+@final
+class VarDict1D(
+    VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, _dvar.Var]
+):  # numpydoc ignore=PR02
+    """Custom mappings to define DOcplex model variables with 1-dim scalar keys.
 
     Parameters
     ----------
-    docpx_var_dict : dict
-        Dictionary of variable objects from docplex.
+    docpx_var_dict : dict or VarDict
+        Mapping of variable objects from docplex.
     indexset : IndexSet1D
-        Keys of dictionary encapsulated in IndexSet1D.
+        Keys of mapping encapsulated in IndexSet1D.
     model : docplex.mp.model.Model
         DOcplex model associated with the variable objects.
     vartype : docplex.mp.vartype.VarType
@@ -135,39 +147,12 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # nump
 
     __slots__ = ('_key_name', '_value_name')
 
-    @overload
     @deprecated(
         'This class is not meant to be instantiated; VarDict1D is built through the '
         'opti_extensions.docplex.add_variables function',
         category=None,
     )
-    def __new__(cls, __disallow: Never) -> VarDict1D[Elem1DT, VarT]: ...  # numpydoc ignore=GL08
-
-    @overload
-    @deprecated(
-        'This class is not meant to be instantiated; VarDict1D is built through the '
-        'opti_extensions.docplex.add_variables function',
-        category=None,
-    )
-    def __new__(
-        cls, __d1: Never, __d2: Never, *args: Never, **kwargs: Never
-    ) -> VarDict1D[Elem1DT, VarT]: ...  # numpydoc ignore=GL08
-
-    @deprecated(  # type: ignore[misc]
-        'This class is not meant to be instantiated; VarDict1D is built through the '
-        'opti_extensions.docplex.add_variables function',
-        category=None,
-    )
-    def __new__(
-        cls,
-        docpx_var_dict: dict[Elem1DT, VarT],
-        indexset: IndexSet1D[Elem1DT],
-        /,
-        *,
-        model: Model,
-        vartype: VarType,
-        value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDict1D[Elem1DT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDict1D is built through the '
             'opti_extensions.docplex.add_variables function'
@@ -176,34 +161,24 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # nump
     @classmethod
     def _create(
         cls,
-        docpx_var_dict: dict[Elem1DT, VarT],
+        docpx_var_dict: Mapping[Elem1DT, Var],
         indexset: IndexSet1D[Elem1DT],
         /,
         *,
         model: Model,
         vartype: VarType,
         value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    ) -> VarDict1D[Elem1DT]:
         # Private method to construct VarDict1D
-        instance = super().__new__(cls)
+        instance = object.__new__(cls)
         instance.key_name = indexset.name
         instance.value_name = value_name
-        VarDictCore.__init__(
+        VarDictCore[Elem1DT, IndexSet1D[Elem1DT]].__init__(
             instance, docpx_var_dict, indexset=indexset, model=model, vartype=vartype
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self, key: Elem1DT) -> VarT | Literal[0]:
+    def lookup(self, key: Elem1DT) -> Var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -238,7 +213,7 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # nump
         >>> node_select.lookup('Z')
         0
         """
-        return super().get(key, 0)
+        return super().lookup(key)
 
     def sum(self) -> LinearExpr:
         """Sum all variables in an expression.
@@ -268,7 +243,9 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # nump
         >>> node_select.sum()
         docplex.mp.LinearExpr(node-select_A+node-select_B+node-select_C)
         """
-        return self.model.sum_vars_all_different(self.values())
+        # Non-empty VarDict1D guarantees LinearExpr (never ZeroExpr), which Pyrefly
+        # infers from docplex source
+        return cast('LinearExpr', self.model.sum_vars_all_different(self.values()))
 
     def sum_squares(self) -> QuadExpr:
         """Sum squares of all variables in an expression.
@@ -298,9 +275,10 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # nump
         >>> node_select.sum_squares()
         docplex.mp.quad.QuadExpr(node-select_A^2+node-select_B^2+node-select_C^2)
         """
-        return self.model.sumsq(self.values())
+        res: QuadExpr = self.model.sumsq(self.values())
+        return res
 
-    def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinearExpr | ZeroExpr:
+    def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> LinearExpr | ZeroExpr:
         """Sum the products of variables with corresponding coef from ParamDict1D, in an expression.
 
         Assumes the coef to be zero if not found in the ParamDict1D.
@@ -321,7 +299,7 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # nump
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDict1D.
+            If the paramdict is not an instance of ParamDict1D.
 
         Notes
         -----
@@ -363,20 +341,26 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):  # nump
         docplex.mp.LinearExpr(100node-select_A+200node-select_B)
         """
         _validate_for_dot_1d(paramdict)
-        return self.model.sum(paramdict.get(k, 0) * v for k, v in self.items())
+        res: LinearExpr | ZeroExpr = self.model.sum(
+            paramdict.get(k, 0) * v for k, v in self.items()
+        )
+        return res
 
     __matmul__ = dot
 
     __rmatmul__ = dot
 
 
-class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # numpydoc ignore=PR02
-    """Custom subclasses of `dict` to define DOcplex model variables with N-dim tuple keys.
+@final
+class VarDictND(
+    VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, _dvar.Var]
+):  # numpydoc ignore=PR02
+    """Custom mappings to define DOcplex model variables with N-dim tuple keys.
 
     Parameters
     ----------
-    docpx_var_dict : dict
-        Dictionary of variable objects from docplex.
+    docpx_var_dict : dict or VarDict
+        Mapping of variable objects from docplex.
     indexset : IndexSetND
         Keys of dictionary encapsulated in IndexSetND.
     model : docplex.mp.model.Model
@@ -394,39 +378,12 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
 
     __slots__ = ('_key_names', '_value_name')
 
-    @overload
     @deprecated(
         'This class is not meant to be instantiated; VarDictND is built through the '
         'opti_extensions.docplex.add_variables function',
         category=None,
     )
-    def __new__(cls, __disallow: Never) -> VarDictND[ElemNDT, VarT]: ...  # numpydoc ignore=GL08
-
-    @overload
-    @deprecated(
-        'This class is not meant to be instantiated; VarDictND is built through the '
-        'opti_extensions.docplex.add_variables function',
-        category=None,
-    )
-    def __new__(
-        cls, __d1: Never, __d2: Never, *args: Never, **kwargs: Never
-    ) -> VarDictND[ElemNDT, VarT]: ...  # numpydoc ignore=GL08
-
-    @deprecated(  # type: ignore[misc]
-        'This class is not meant to be instantiated; VarDictND is built through the '
-        'opti_extensions.docplex.add_variables function',
-        category=None,
-    )
-    def __new__(
-        cls,
-        docpx_var_dict: dict[ElemNDT, VarT],
-        indexset: IndexSetND[ElemNDT],
-        /,
-        *,
-        model: Model,
-        vartype: VarType,
-        value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDictND[ElemNDT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDictND is built through the '
             'opti_extensions.docplex.add_variables function'
@@ -435,34 +392,24 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
     @classmethod
     def _create(
         cls,
-        docpx_var_dict: dict[ElemNDT, VarT],
+        docpx_var_dict: Mapping[ElemNDT, Var],
         indexset: IndexSetND[ElemNDT],
         /,
         *,
         model: Model,
         vartype: VarType,
         value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    ) -> VarDictND[ElemNDT]:
         # Private method to construct VarDictND
-        instance = super().__new__(cls)
+        instance = object.__new__(cls)
         instance.key_names = indexset.names
         instance.value_name = value_name
-        VarDictCore.__init__(
+        VarDictCore[ElemNDT, IndexSetND[ElemNDT]].__init__(
             instance, docpx_var_dict, indexset=indexset, model=model, vartype=vartype
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self: VarDictND[tuple[Unpack[Ts]], VarT], *key: Unpack[Ts]) -> VarT | Literal[0]:
+    def lookup(self: VarDictND[tuple[Unpack[Ts]]], *key: Unpack[Ts]) -> Var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -472,6 +419,13 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
         Returns
         -------
         docplex.mp.dvar.Var or ``0``
+
+        Raises
+        ------
+        TypeError
+            If the key includes non-scalar(s).
+        ValueError
+            If the key length is not the same as that of N-dim tuple keys.
 
         Examples
         --------
@@ -497,212 +451,9 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
         >>> arc_flow.lookup('X', 'Y')
         0
         """
-        if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
-            raise TypeError('lookup key must be scalars (no iterables except string)')
-        if len(key) != self._indexset._tuplelen:
-            raise ValueError('lookup key length must be the same as that of N-dim tuple keys')
-        return self.get(key, 0)
+        return DictNDMixin[tuple[Unpack[Ts]], _dvar.Var].lookup(self, *key)
 
-    # ---- sum overloads ----
-    @overload
-    def sum(self) -> LinearExpr | ZeroExpr: ...  # numpydoc ignore=GL08
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2], VarT], __d1: _S1, __d2: Literal['*']
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2], VarT], __d1: Literal['*'], __d2: _S2
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    @overload
-    def sum(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> LinearExpr | ZeroExpr: ...
-
-    def sum(self, *pattern: Any) -> LinearExpr | ZeroExpr:
+    def sum(self, *pattern: Hashable) -> LinearExpr | ZeroExpr:
         """Sum all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -757,209 +508,15 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
         docplex.mp.ZeroExpr()
         """
         if pattern:
-            return self.model.sum_vars_all_different(self.subset_values(*pattern))
-        return self.model.sum_vars_all_different(self.values())
+            res_sub: LinearExpr | ZeroExpr = self.model.sum_vars_all_different(
+                self._subset_values(*pattern)
+            )
+            return res_sub
 
-    # ---- sum_squares overloads ----
-    @overload
-    def sum_squares(self) -> QuadExpr | ZeroExpr: ...  # numpydoc ignore=GL08
+        res: LinearExpr | ZeroExpr = self.model.sum_vars_all_different(self.values())
+        return res
 
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2], VarT], __d1: _S1, __d2: Literal['*']
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2], VarT], __d1: Literal['*'], __d2: _S2
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: _S3,
-        __d4: Literal['*'],
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: _S2,
-        __d3: Literal['*'],
-        __d4: _S4,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: _S1,
-        __d2: Literal['*'],
-        __d3: _S3,
-        __d4: _S4,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self: VarDictND[tuple[_S1, _S2, _S3, _S4], VarT],
-        __d1: Literal['*'],
-        __d2: _S2,
-        __d3: _S3,
-        __d4: _S4,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    @overload
-    def sum_squares(  # numpydoc ignore=GL08
-        self,
-        __d1: Any,
-        __d2: Any,
-        __d3: Any,
-        __d4: Any,
-        __d5: Any,
-        *pattern: Any,
-    ) -> QuadExpr | ZeroExpr: ...
-
-    def sum_squares(self, *pattern: Any) -> QuadExpr | ZeroExpr:
+    def sum_squares(self, *pattern: Hashable) -> QuadExpr | ZeroExpr:
         """Sum squares of all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -1014,10 +571,13 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
         docplex.mp.ZeroExpr()
         """
         if pattern:
-            return self.model.sumsq(self.subset_values(*pattern))
-        return self.model.sumsq(self.values())
+            res_sub: QuadExpr | ZeroExpr = self.model.sumsq(self._subset_values(*pattern))
+            return res_sub
 
-    def dot(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> LinearExpr | ZeroExpr:
+        res: QuadExpr = self.model.sumsq(self.values())
+        return res
+
+    def dot(self, paramdict: ParamDictND[Any, ParamT]) -> LinearExpr | ZeroExpr:
         """Sum the products of variables with corresponding coef from ParamDictND, in an expression.
 
         Assumes the coef to be zero if not found in the ParamDictND.
@@ -1039,7 +599,7 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDictND.
+            If the paramdict is not an instance of ParamDictND.
         ValueError
             If the paramdict does not have tuple keys of same length as VarDictND.
 
@@ -1083,7 +643,10 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):  # nump
         docplex.mp.LinearExpr(10arc-flow_A_B+20arc-flow_B_C)
         """
         _validate_for_dot_Nd(self._indexset, paramdict)
-        return self.model.sum(paramdict.get(k, 0) * v for k, v in self.items())
+        res: LinearExpr | ZeroExpr = self.model.sum(
+            paramdict.get(k, 0) * v for k, v in self.items()
+        )
+        return res
 
     __matmul__ = dot
 

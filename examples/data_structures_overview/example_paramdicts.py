@@ -7,7 +7,8 @@ ParamDict data structures
 =========================
 
 We give an overview of the ParamDict data structures provided in opti-extensions. They
-are subclasses of Python's dict with some additional functionality.
+operate like Python's dict (subclasses of collections.abc.Mapping) with some additional
+functionality.
 
 Suppose we want build a model to solve the facility location problem. We'll define the
 parameters for this problem with these data structures.
@@ -17,6 +18,9 @@ parameters for this problem with these data structures.
 
 # Let's import the classes defining IndexSets & ParamDicts
 from opti_extensions import ParamDict1D, ParamDictND
+
+# To show subclass
+import collections.abc
 
 # To show fail cases
 import traceback
@@ -31,13 +35,13 @@ import pandas as pd
 # %%
 # .. tip::
 #
-#     **Type annotations**: Being a subclass of Python's `dict`, `ParamDict1D` is also a generic
+#     **Type annotations**: Like Python's `dict`, `ParamDict1D` is a generic
 #     container type and can be annotated accordingly. Additionally, opti-extensions provides a
 #     type-complete interface, enabling most type checkers and LSPs to infer the type automatically.
 
 # %%
 
-print(issubclass(ParamDict1D, dict))
+print(issubclass(ParamDict1D, collections.abc.Mapping))
 
 # %%
 # Constructor
@@ -141,7 +145,7 @@ print(s_cost)
 # ^^^^^^^^^^^^^
 
 # %%
-# Being a subclass, it provides all methods of python's `dict`. Please refer to the
+# It implements Python's `Mapping` interface along with common dict mutation methods. Please refer to the
 # `Mapping operations <../../api_reference/parameters.html#mapping-operations>`__ and
 # `Views <../../api_reference/parameters.html#views>`__ sections of `API Reference` for more
 # details.
@@ -176,13 +180,13 @@ print(f'{DEM.median_high() = }')
 # %%
 # .. tip::
 #
-#     **Type annotations**: Being a subclass of Python's `dict`, `ParamDictND` is also a generic
+#     **Type annotations**: Like Python's `dict`, `ParamDictND` is a generic
 #     container type and can be annotated accordingly. Additionally, opti-extensions provides a
 #     type-complete interface, enabling most type checkers and LSPs to infer the type automatically.
 
 # %%
 
-print(issubclass(ParamDictND, dict))
+print(issubclass(ParamDictND, collections.abc.Mapping))
 
 # %%
 # Constructor
@@ -191,7 +195,7 @@ print(issubclass(ParamDictND, dict))
 # %%
 # The facility location problem is usually solved with customer-facility cost data i.e., values
 # indexed on the set of customers & facilities. Let's define it with `ParamDictND` data structure
-# which, as the name suggests, should be used for parameters indexed unidimensional sets. The
+# which, as the name suggests, should be used for parameters indexed on multidimensional sets. The
 # ParamDict keys should be tuples of 'scalar' data types such as `int`, `str`, `pd.Timestamp`, etc.
 # (with each tuple element having the same length) and the values should be `int` or `float`.
 
@@ -283,7 +287,7 @@ print(s_cost)
 # ^^^^^^^^^^^^^
 
 # %%
-# Being a subclass, it provides all methods of python's `dict`. Please refer to the
+# It implements Python's `Mapping` interface along with common dict mutation methods. Please refer to the
 # `Mapping operations <../../api_reference/parameters.html#id4>`__ and
 # `Views <../../api_reference/parameters.html#id5>`__ sections of `API Reference` for more
 # details.

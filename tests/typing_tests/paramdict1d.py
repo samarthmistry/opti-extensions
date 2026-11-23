@@ -82,15 +82,16 @@ d_int: dict[str, int] = {'a': 1}
 p_float: ParamDict1D[str, float] = ParamDict1D(d_int)
 assert_type(p_float, ParamDict1D[str, float])
 
-# Positive checks: Mapping / MutableMapping assignability
+# Positive checks: Mapping assignability
 p_i = ParamDict1D({'A': 1, 'B': 2})
 m_p: Mapping[str, int] = p_i
-mut_m_p: MutableMapping[str, int] = p_i
 
 # Positive checks: Supported dict methods
 assert_type(p_i.pop('A'), int)
 assert_type(p_i.popitem(), tuple[str, int])
 assert_type(p_i.setdefault('C', 3), int)
+p_i['D'] = 4
+del p_i['D']
 p_i.clear()
 
 # Positive checks: Value-type-preserving aggregations
@@ -108,10 +109,12 @@ assert_type(p_f.sum(), float)
 assert_type(p_f.min(), float)
 assert_type(p_f.max(), float)
 
-# Negative checks: Unsupported dict methods flagged with deprecated / call-overload / operator
-p_num.copy()  # type: ignore[call-overload]
-p_num.update({'A': 2})  # type: ignore[call-overload]
-ParamDict1D.fromkeys(['A', 'B'])  # type: ignore[deprecated,call-overload]
-p_num |= {'A': 2}  # type: ignore[deprecated,arg-type]
-_ = p_num | {'A': 2}  # type: ignore[deprecated]
-_ = {'A': 2} | p_num  # type: ignore[deprecated]
+# Negative checks: Composition blocks dict / MutableMapping assignment & unsupported dict methods
+d_bad: dict[str, int] = p_num  # type: ignore[assignment]
+mut_m_p: MutableMapping[str, int] = p_num  # type: ignore[assignment]
+p_num.copy()  # type: ignore[attr-defined]
+p_num.update({'A': 2})  # type: ignore[attr-defined]
+ParamDict1D.fromkeys(['A', 'B'])  # type: ignore[attr-defined]
+_ = p_num | {'A': 2}  # type: ignore[operator]
+_ = {'A': 2} | p_num  # type: ignore[operator]
+p_num |= {'A': 2}  # type: ignore[operator]

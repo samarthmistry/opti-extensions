@@ -7,18 +7,14 @@
 from __future__ import annotations
 
 from collections.abc import Hashable
-from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, overload
 
 from ._index_sets import IndexSet1D, IndexSetND
 from ._param_dicts import ParamDict1D, ParamDictND
+from ._typing import IdxElemT, ParamT, PdScalarT, SeriesValT
 
 if TYPE_CHECKING:
     from pandas import DataFrame, Index, MultiIndex, Series
-
-SeriesValT = TypeVar('SeriesValT')
-IdxElemT = TypeVar('IdxElemT')
-Elem1DT = TypeVar('Elem1DT', bound=Hashable)
-ParamT = TypeVar('ParamT', bound=int | float)
 
 
 def _check_empty(pd_obj: Series[Any] | DataFrame | Index[Any]) -> None:
@@ -27,6 +23,11 @@ def _check_empty(pd_obj: Series[Any] | DataFrame | Index[Any]) -> None:
     Parameters
     ----------
     pd_obj : Series or DataFrame or Index
+
+    Raises
+    ------
+    ValueError
+        If the pandas object is empty.
     """
     if pd_obj.empty:
         raise ValueError(f'{pd_obj.__class__.__name__} is empty')
@@ -38,13 +39,18 @@ class DataFrameAccessor:
     Parameters
     ----------
     df : DataFrame
+
+    Raises
+    ------
+    ValueError
+        If the DataFrame is empty.
     """
 
     def __init__(self, df: DataFrame) -> None:
         _check_empty(df)
         self._df = df
 
-    def to_indexset(self) -> IndexSet1D[Any] | IndexSetND[tuple[Any, ...]]:
+    def to_indexset(self) -> IndexSet1D[Hashable] | IndexSetND[tuple[Hashable, ...]]:
         """Cast a DataFrame into an IndexSet1D/IndexSetND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -57,7 +63,7 @@ class DataFrameAccessor:
               values. The column name will be set as the `IndexSet1D.name` attribute (as str).
             * A multi-column DataFrame will be cast into an IndexSetND consisting of tuples, each
               containing row values. The column names will be set as the `IndexSetND.names`
-              attribute (as list[str]).
+              attribute (as list of str).
 
         Raises
         ------
@@ -125,11 +131,11 @@ class DataFrameAccessor:
             return IndexSetND.from_dataframe(self._df)
 
         else:  # single-column df
-            return IndexSet1D(self._df.iloc[:, 0].tolist(), name=str(self._df.columns[0]))
+            return IndexSet1D.from_series(self._df.iloc[:, 0])
 
     def to_paramdict(
         self,
-    ) -> ParamDict1D[Any, int | float] | ParamDictND[tuple[Any, ...], int | float]:
+    ) -> ParamDict1D[Hashable, int | float] | ParamDictND[tuple[Hashable, ...], int | float]:
         """Cast a single-column DataFrame into a ParamDict1D/ParamDictND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -144,7 +150,7 @@ class DataFrameAccessor:
               `ParamDict1D.value_name` attribute (as str).
             * A multi-index, single-column DataFrame will be cast into a ParamDictND having tuple of
               index labels as keys and column values as values. The multi-index names will be set as
-              the `ParamDictND.key_names` attribute (as list[str]). The column name will be set as
+              the `ParamDictND.key_names` attribute (as list of str). The column name will be set as
               the `ParamDictND.value_name` attribute (as str).
 
         Raises
@@ -235,13 +241,18 @@ class SeriesAccessor(Generic[SeriesValT]):
     Parameters
     ----------
     series : Series
+
+    Raises
+    ------
+    ValueError
+        If the Series is empty.
     """
 
-    def __init__(self, series: Series[SeriesValT]) -> None:  # type: ignore[type-var]
+    def __init__(self, series: Series[SeriesValT]) -> None:
         _check_empty(series)
         self._series = series
 
-    def to_indexset(self: SeriesAccessor[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    def to_indexset(self) -> IndexSet1D[SeriesValT]:
         """Cast a Series into an IndexSet1D.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -250,8 +261,8 @@ class SeriesAccessor(Generic[SeriesValT]):
         Returns
         -------
         IndexSet1D
-            * A Series will be cast into an IndexSet1D consisting of its values. The Series name
-              will be set as the IndexSet1D.name attribute (as str).
+            A Series will be cast into an IndexSet1D consisting of its values. The Series name will
+            be set as the IndexSet1D.name attribute (as str).
 
         Raises
         ------
@@ -289,7 +300,7 @@ class SeriesAccessor(Generic[SeriesValT]):
 
     def to_paramdict(
         self: SeriesAccessor[ParamT],
-    ) -> ParamDict1D[Any, ParamT] | ParamDictND[tuple[Any, ...], ParamT]:
+    ) -> ParamDict1D[Hashable, ParamT] | ParamDictND[tuple[Hashable, ...], ParamT]:
         """Cast a Series into a ParamDict1D/ParamDictND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -304,7 +315,7 @@ class SeriesAccessor(Generic[SeriesValT]):
               attribute (as str).
             * A multi-index Series will be cast into a ParamDictND having tuple of index labels as
               keys and Series values as values. The multi-index names will be set as the
-              `ParamDictND.key_names` attribute (as list[str]). The Series name will be set as the
+              `ParamDictND.key_names` attribute (as list of str). The Series name will be set as the
               `ParamDictND.value_name` attribute (as str).
 
         Raises
@@ -389,29 +400,38 @@ class IndexAccessor(Generic[IdxElemT]):
     Parameters
     ----------
     idx : Index
+
+    Raises
+    ------
+    ValueError
+        If the Index is empty.
     """
 
     @overload
     def __init__(
-        self: IndexAccessor[tuple[Any, ...]], idx: MultiIndex
+        self: IndexAccessor[tuple[Hashable, ...]], idx: MultiIndex
     ) -> None: ...  # numpydoc ignore=GL08
 
     @overload
-    def __init__(self: IndexAccessor[Elem1DT], idx: Index[Elem1DT]) -> None: ...  # type: ignore[type-var] # numpydoc ignore=GL08
+    def __init__(
+        self: IndexAccessor[PdScalarT], idx: Index[PdScalarT]
+    ) -> None: ...  # numpydoc ignore=GL08
 
     def __init__(self, idx: Index[Any]) -> None:
         _check_empty(idx)
         self._idx = idx
 
     @overload
-    def to_indexset(self: IndexAccessor[tuple[Any, ...]]) -> IndexSetND[tuple[Any, ...]]: ...  # type: ignore[overload-overlap] # numpydoc ignore=GL08
+    def to_indexset(
+        self: IndexAccessor[PdScalarT],
+    ) -> IndexSet1D[PdScalarT]: ...  # numpydoc ignore=GL08
 
     @overload
     def to_indexset(
-        self: IndexAccessor[Elem1DT],
-    ) -> IndexSet1D[Elem1DT]: ...  # numpydoc ignore=GL08
+        self: IndexAccessor[tuple[Hashable, ...]],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...  # numpydoc ignore=GL08
 
-    def to_indexset(self) -> IndexSet1D[Any] | IndexSetND[tuple[Any, ...]]:
+    def to_indexset(self) -> IndexSet1D[Any] | IndexSetND[tuple[Hashable, ...]]:
         """Cast an Index into an IndexSet1D/IndexSetND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -423,7 +443,7 @@ class IndexAccessor(Generic[IdxElemT]):
             * A single-level index will be cast into an IndexSet1D consisting of its values. The
               index name will be set as the `IndexSet1D.name` attribute (as str).
             * A multi-level index will be cast into an IndexSetND consisting of its values. The
-              index level names will be set as the `IndexSetND.names` attribute (as list[str]).
+              index level names will be set as the `IndexSetND.names` attribute (as list of str).
 
         Raises
         ------
@@ -547,7 +567,9 @@ class IndexAccessor(Generic[IdxElemT]):
         IndexSetND: (ZONE, CITY)
         [('Asia', 'Delhi'), ('Americas', 'Seattle'), ('Asia', 'Tokyo')]
         """
-        if self._idx.nlevels > 1:  # multi-level index
-            return IndexSetND.from_index(cast('MultiIndex', self._idx))
+        import pandas as pd
+
+        if isinstance(self._idx, pd.MultiIndex) and self._idx.nlevels > 1:  # multi-level index
+            return IndexSetND.from_index(self._idx)
         else:
             return IndexSet1D.from_index(self._idx)

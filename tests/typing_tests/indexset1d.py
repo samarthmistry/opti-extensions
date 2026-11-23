@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pandas as pd
 from typing_extensions import assert_type
 
-from opti_extensions import IndexSet1D
+from opti_extensions import IndexSet1D, IndexSetND
 
 
 class Color(Enum):
@@ -65,8 +65,38 @@ assert_type(s_str.intersection([1, 2]), IndexSet1D[str])
 assert_type(s_str.difference([1, 2]), IndexSet1D[str])
 assert_type(s_str.isdisjoint([1, 2]), bool)
 
+# Positive checks: Sort with SupportsRichComparison vs custom key
+s_str.sort()
+s_colors = IndexSet1D([Color.RED, Color.BLUE])
+s_colors.sort(key=lambda c: c.value)
+
+# Positive checks: Subset-compatible comparisons and non-widening set ops
+s_wide: IndexSet1D[str | int] = IndexSet1D(['A', 1])
+assert_type(s_str < s_wide, bool)
+assert_type(s_str <= s_wide, bool)
+assert_type(s_str > s_wide, bool)
+assert_type(s_str >= s_wide, bool)
+assert_type(s_wide < s_str, bool)
+assert_type(s_str & s_wide, IndexSet1D[str])
+assert_type(s_str - s_wide, IndexSet1D[str])
+assert_type(s_wide & s_str, IndexSet1D[str | int])
+assert_type(s_wide - s_str, IndexSet1D[str | int])
+s_str &= s_wide
+s_str -= s_wide
+assert_type(s_str, IndexSet1D[str])
+
 # Negative checks
 IndexSet1D([[1, 2]])  # type: ignore[type-var]
+s_colors.sort()  # type: ignore[call-arg]
+s_nd_2d = IndexSetND(['A'], [1])
+_ = s_str < s_nd_2d  # type: ignore[operator]
+_ = s_str <= s_nd_2d  # type: ignore[operator]
+_ = s_str > s_nd_2d  # type: ignore[operator]
+_ = s_str >= s_nd_2d  # type: ignore[operator]
+_ = s_str & s_nd_2d  # type: ignore[operator]
+_ = s_str - s_nd_2d  # type: ignore[operator]
+s_str &= s_nd_2d  # type: ignore[arg-type]
+s_str -= s_nd_2d  # type: ignore[arg-type]
 s_typed: IndexSet1D[str] = IndexSet1D(['A', 'B'])
 bad_list: list[int] = [123]
 s_typed += bad_list  # type: ignore[arg-type]

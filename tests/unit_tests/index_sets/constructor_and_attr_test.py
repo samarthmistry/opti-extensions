@@ -127,6 +127,19 @@ def test_setNd_init_elem_difflen(input):
 
 
 @pytest.mark.parametrize(
+    'input',
+    [
+        [()],
+        [(1,)],
+        [(0,), (1,)],
+    ],
+)
+def test_setNd_init_tuplelen_lt_2(input):
+    with pytest.raises(ValueError):
+        IndexSetND(input)
+
+
+@pytest.mark.parametrize(
     'input, expected',
     [
         [None, None],
