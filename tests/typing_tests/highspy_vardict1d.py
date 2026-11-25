@@ -83,6 +83,7 @@ assert_type(
 
 # Positive checks: Mapping assignability
 v_str = addVariables(mdl, IndexSet1D(['A', 'B']), type=HighsVarType.kContinuous)
+assert_type(v_str.to_indexset(), IndexSet1D[str])
 m_v: Mapping[str, highs_var] = v_str
 
 # Positive checks: Subset-compatible bounds & dot product / @

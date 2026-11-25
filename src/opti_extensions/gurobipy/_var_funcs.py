@@ -11,6 +11,7 @@ from typing import Any, Literal, TypeGuard
 
 from gurobipy import GRB, Model, Var, tupledict
 
+from .._helpers import _is_mapping
 from .._index_sets import IndexSet1D, IndexSetND
 from .._param_dicts import ParamDict1D, ParamDictND
 from .._typing import (
@@ -54,20 +55,6 @@ def _is_paramdictnd(attr: object) -> TypeGuard[ParamDictND[Any, Any]]:
     return isinstance(attr, ParamDictND)
 
 
-def _is_mapping(attr: object) -> TypeGuard[Mapping[Any, Any]]:
-    """Return whether `attr` is a Mapping.
-
-    Parameters
-    ----------
-    attr : object
-
-    Returns
-    -------
-    bool
-    """
-    return isinstance(attr, Mapping)
-
-
 def _paramdictNd_as_attr(
     indexset: IndexSetND[ElemNDT],
     attr: ParamDictND[ElemNDU, ParamT],
@@ -94,7 +81,7 @@ def _paramdictNd_as_attr(
     ValueError
         ParamDict keys and indexset have tuple elements of different lengths.
     """
-    if not attr or attr._indexset._tuplelen == indexset._tuplelen:
+    if not attr or attr._tuplelen == indexset._tuplelen:
         return attr
     else:
         raise ValueError(f'{attr_type} keys and indexset have tuple elements of different lengths')
@@ -286,7 +273,7 @@ def addVars(
     gp_var_dict: tupledict[Any, Var] = add_vars(
         indexset, lb=lb, ub=ub, obj=obj, vtype=vtype, name=name
     )
-    value_name = name if isinstance(name, str) else None
+    value_name = name if isinstance(name, str) and name else None
 
     if isinstance(indexset, IndexSet1D):
         return VarDict1D[Elem1DT]._create(

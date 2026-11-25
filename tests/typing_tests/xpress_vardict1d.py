@@ -77,6 +77,7 @@ assert_type(
 
 # Positive checks: Mapping assignability
 v_str = addVariables(prob, IndexSet1D(['A', 'B']), vartype=xp.continuous)
+assert_type(v_str.to_indexset(), IndexSet1D[str])
 m_v: Mapping[str, xp.var] = v_str
 
 # Positive checks: Subset-compatible bounds & dot product / @

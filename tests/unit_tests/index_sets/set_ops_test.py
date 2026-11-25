@@ -233,7 +233,7 @@ def test_tupleset_inplace_set_ops_clear_cache_and_tuplelen(op):
 
     assert not ts._index_groups
     if not ts:
-        assert not hasattr(ts, '_tuplelen')
+        assert ts._tuplelen is None
         # Can now append a 3-tuple since the set was emptied
         ts.append((1, 2, 3))
         assert ts == IndexSetND([(1, 2, 3)])
@@ -307,7 +307,7 @@ def test_set_ops_self_aliasing(factory, elems):
         getattr(s, op_name)(s)
         assert_sets_same(s, factory(expected))
         if not expected and factory is IndexSetND:
-            assert not hasattr(s, '_tuplelen')
+            assert s._tuplelen is None
 
 
 def test_tupleset_empty_lhs_binary_set_ops_do_not_leak_tuplelen():
@@ -321,6 +321,32 @@ def test_tupleset_empty_lhs_binary_set_ops_do_not_leak_tuplelen():
         empty = IndexSetND()
         res = getattr(empty, op_name)(other)
         assert_sets_same(res, expected)
-        assert not hasattr(empty, '_tuplelen')
+        assert empty._tuplelen is None
         empty.append((1, 2, 3))
         assert_sets_same(empty, IndexSetND([(1, 2, 3)]))
+
+
+def test_tupleset_cross_arity_set_ops():
+    s2d = IndexSetND([(1, 2), (3, 4)])
+    s3d = IndexSetND([(1, 2, 3)])
+
+    for method in ('intersection', 'difference'):
+        with pytest.raises(ValueError):
+            getattr(s2d, method)(s3d)
+
+    for op in (
+        '__and__',
+        '__or__',
+        '__sub__',
+        '__xor__',
+        '__iand__',
+        '__ior__',
+        '__isub__',
+        '__ixor__',
+    ):
+        with pytest.raises(ValueError):
+            getattr(IndexSetND([(1, 2)]), op)(s3d)
+
+    # Raw mismatched-arity iterable works in intersection/difference
+    assert_sets_same(s2d.intersection([(1, 2, 3)]), IndexSetND())
+    assert_sets_same(s2d.difference([(1, 2, 3)]), s2d)

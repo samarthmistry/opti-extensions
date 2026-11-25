@@ -173,10 +173,6 @@ def test_paramdictNd_sum_partial_pass(input, pattern, expected):
         (ParamDictND({('A', 'B'): 1.0, ('C', 'D'): 2, ('A', 'D'): 7.0}), ('A', '*'), 1.0),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2, ('A', 'F'): 7}), ('*', 'D'), 2),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2.0, ('A', 'F'): 7}), ('*', 'D'), 2.0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2.0, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2, ('A', 'D'): 7.0}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2.0, ('A', 'D'): 7.0}), ('Z', '*'), 0),
     ],
 )
 def test_paramdictNd_min_partial_pass(input, pattern, expected):
@@ -192,10 +188,6 @@ def test_paramdictNd_min_partial_pass(input, pattern, expected):
         (ParamDictND({('A', 'B'): 1.0, ('C', 'D'): 2, ('A', 'D'): 7.0}), ('A', '*'), 7.0),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2, ('A', 'F'): 7}), ('*', 'D'), 2),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2.0, ('A', 'F'): 7}), ('*', 'D'), 2.0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2.0, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2, ('A', 'D'): 7.0}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 2.0, ('A', 'D'): 7.0}), ('Z', '*'), 0),
     ],
 )
 def test_paramdictNd_max_partial_pass(input, pattern, expected):
@@ -211,10 +203,6 @@ def test_paramdictNd_max_partial_pass(input, pattern, expected):
         (ParamDictND({('A', 'B'): 1.0, ('C', 'D'): 3, ('A', 'D'): 7.0}), ('A', '*'), 4.0),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'F'): 7}), ('*', 'D'), 3),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'F'): 7}), ('*', 'D'), 3.0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7.0}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7.0}), ('Z', '*'), 0),
     ],
 )
 def test_paramdictNd_mean_partial_pass(input, pattern, expected):
@@ -234,10 +222,6 @@ def test_paramdictNd_mean_partial_pass(input, pattern, expected):
         (ParamDictND({('A', 'B'): 1.0, ('C', 'D'): 3, ('A', 'D'): 7.0}), ('A', '*'), 4.0),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'F'): 7}), ('*', 'D'), 3),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'F'): 7}), ('*', 'D'), 3.0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7.0}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7.0}), ('Z', '*'), 0),
     ],
 )
 def test_paramdictNd_median_partial_pass(input, pattern, expected):
@@ -257,10 +241,6 @@ def test_paramdictNd_median_partial_pass(input, pattern, expected):
         (ParamDictND({('A', 'B'): 1.0, ('A', 'C'): 3, ('B', 'D'): 7.0}), ('A', '*'), 1.0),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'F'): 7}), ('*', 'D'), 3),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'F'): 7}), ('*', 'D'), 3.0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7.0}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7.0}), ('Z', '*'), 0),
     ],
 )
 def test_paramdictNd_median_low_partial_pass(input, pattern, expected):
@@ -280,14 +260,17 @@ def test_paramdictNd_median_low_partial_pass(input, pattern, expected):
         (ParamDictND({('A', 'B'): 1.0, ('A', 'C'): 3, ('B', 'D'): 7.0}), ('A', '*'), 3.0),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'F'): 7}), ('*', 'D'), 3),
         (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'F'): 7}), ('*', 'D'), 3.0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3, ('A', 'D'): 7.0}), ('Z', '*'), 0),
-        (ParamDictND({('A', 'B'): 1, ('C', 'D'): 3.0, ('A', 'D'): 7.0}), ('Z', '*'), 0),
     ],
 )
 def test_paramdictNd_median_high_partial_pass(input, pattern, expected):
     assert input.median_high(*pattern) == expected
+
+
+@pytest.mark.parametrize('stat_func', ['min', 'max', 'mean', 'median', 'median_high', 'median_low'])
+def test_paramdictNd_nonmatching_partial_stat_err(stat_func):
+    prm = ParamDictND({('A', 'B'): 1, ('C', 'D'): 2.0, ('A', 'D'): 7})
+    with pytest.raises(StatisticsError, match='no keys matched the pattern'):
+        getattr(prm, stat_func)('Z', '*')
 
 
 all_stat_funcs = ['sum', 'min', 'max', 'mean', 'median', 'median_high', 'median_low']

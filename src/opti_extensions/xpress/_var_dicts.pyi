@@ -2,14 +2,15 @@
 # This file is part of the `opti-extensions` package, which is released under
 # the Apache Licence, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 
+from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from typing import Literal, final, overload
 
 import xpress as xp
 from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin, IndexSetT
-from .._index_sets import IndexSet1D, IndexSetND
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
 from .._param_dicts import ParamDict1D, ParamDictND
 from .._typing import (
     S1,
@@ -30,9 +31,9 @@ from .._typing import (
     ParamT,
     Ts,
 )
-from .._var_dict_base import VarDictBase
+from .._var_dict_base import VarDictBase, VarDictNDMixin
 
-class VarDictCore(VarDictBase[ElemT, xp.var, IndexSetT]):
+class VarDictCore(VarDictBase[ElemT, xp.var]):
     _problem: xp.problem
     _vartype: int
     def __init__(
@@ -40,7 +41,7 @@ class VarDictCore(VarDictBase[ElemT, xp.var, IndexSetT]):
         xp_var_dict: Mapping[ElemT, xp.var],
         /,
         *,
-        indexset: IndexSetT,
+        indexset: IndexSetBase[ElemT],
         problem: xp.problem,
         vartype: int,
     ) -> None: ...
@@ -52,7 +53,7 @@ class VarDictCore(VarDictBase[ElemT, xp.var, IndexSetT]):
     def _validate_xp_var_dict(xp_var_dict: Mapping[ElemT, xp.var]) -> None: ...
 
 @final
-class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, xp.var]):
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, xp.var]):
     @deprecated(
         'This class is not meant to be instantiated; VarDict1D is built through the '
         'opti_extensions.xpress.addVariables function',
@@ -77,11 +78,18 @@ class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, 
     def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> xp.expression: ...
     @overload
     def dot(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> xp.expression: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> xp.expression: ...
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> xp.expression: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> xp.expression: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> xp.expression: ...
 
 @final
-class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, xp.var]):
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, xp.var]):
+    _value_groups: dict[tuple[int, ...], defaultdict[tuple[Hashable, ...], list[xp.var]]]
     @deprecated(
         'This class is not meant to be instantiated; VarDictND is built through the '
         'opti_extensions.xpress.addVariables function',
@@ -260,5 +268,61 @@ class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, 
     ) -> xp.expression: ...
     @overload
     def dot(self, paramdict: ParamDictND[tuple[Hashable, ...], ParamT]) -> xp.expression: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> xp.expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[Elem5DT], paramdict: ParamDictND[Elem5DU, ParamT]
+    ) -> xp.expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __matmul__(self, paramdict: ParamDictND[tuple[Hashable, ...], ParamT]) -> xp.expression: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> xp.expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[Elem5DT], paramdict: ParamDictND[Elem5DU, ParamT]
+    ) -> xp.expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> xp.expression: ...
+    @overload
+    def __rmatmul__(
+        self, paramdict: ParamDictND[tuple[Hashable, ...], ParamT]
+    ) -> xp.expression: ...

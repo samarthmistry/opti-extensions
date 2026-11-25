@@ -275,7 +275,7 @@ prob.optimize()
 print(f'var: {"value" :>20}')
 print('-' * 25)
 for vd in (x, y):
-    for k, v in prob.getSolution(vd).items():
+    for k, v in prob.getSolution(dict(vd)).items():
         if abs(v) > 1e-6:
             name = f'{vd.value_name}[{k}]:'
             print(f'{name:<15}  {v :>8.4f}')

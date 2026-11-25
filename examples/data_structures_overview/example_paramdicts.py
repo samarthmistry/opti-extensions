@@ -7,7 +7,7 @@ ParamDict data structures
 =========================
 
 We give an overview of the ParamDict data structures provided in opti-extensions. They
-operate like Python's dict (subclasses of collections.abc.Mapping) with some additional
+operate like Python's dict (subclasses of collections.abc.MutableMapping) with some additional
 functionality.
 
 Suppose we want build a model to solve the facility location problem. We'll define the
@@ -41,7 +41,7 @@ import pandas as pd
 
 # %%
 
-print(issubclass(ParamDict1D, collections.abc.Mapping))
+print(issubclass(ParamDict1D, collections.abc.MutableMapping))
 
 # %%
 # Constructor
@@ -145,7 +145,8 @@ print(s_cost)
 # ^^^^^^^^^^^^^
 
 # %%
-# It implements Python's `Mapping` interface along with common dict mutation methods. Please refer to the
+# It implements Python's `MutableMapping` interface along with `copy`, merge (`|` / `|=`), and
+# `to_indexset`. Please refer to the
 # `Mapping operations <../../api_reference/parameters.html#mapping-operations>`__ and
 # `Views <../../api_reference/parameters.html#views>`__ sections of `API Reference` for more
 # details.
@@ -186,7 +187,7 @@ print(f'{DEM.median_high() = }')
 
 # %%
 
-print(issubclass(ParamDictND, collections.abc.Mapping))
+print(issubclass(ParamDictND, collections.abc.MutableMapping))
 
 # %%
 # Constructor
@@ -287,7 +288,8 @@ print(s_cost)
 # ^^^^^^^^^^^^^
 
 # %%
-# It implements Python's `Mapping` interface along with common dict mutation methods. Please refer to the
+# It implements Python's `MutableMapping` interface along with `copy`, merge (`|` / `|=`), and
+# `to_indexset`. Please refer to the
 # `Mapping operations <../../api_reference/parameters.html#id4>`__ and
 # `Views <../../api_reference/parameters.html#id5>`__ sections of `API Reference` for more
 # details.

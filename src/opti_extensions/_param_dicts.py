@@ -8,17 +8,26 @@ from __future__ import annotations
 
 import statistics
 from collections import abc
-from collections.abc import Collection, Hashable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Literal
+from collections.abc import Collection, Hashable, Iterable, Mapping, MutableMapping
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
-from typing_extensions import Unpack
+from typing_extensions import Self, Unpack
 
-from ._dict_mixins import Dict1DMixin, DictBaseMixin, DictNDMixin, IndexSetT
-from ._index_sets import IndexSet1D, IndexSetND
+from ._dict_mixins import Dict1DMixin, DictBaseMixin, DictNDMixin, _is_dict_base
+from ._helpers import (
+    _check_all_scalars,
+    _check_all_tuples,
+    _check_tuple_len,
+    _is_mapping,
+    _validate_str_sequence,
+)
+from ._index_sets import IndexGroup
 from ._typing import (
     DefaultT,
     Elem1DT,
+    Elem1DU,
     ElemNDT,
+    ElemNDU,
     ElemT,
     ParamT,
     ParamValT,
@@ -54,7 +63,7 @@ def _sum_values(values: Iterable[ParamT]) -> ParamT:
     return sum(it, next(it))
 
 
-class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
+class ParamDictBase(DictBaseMixin[ElemT, ParamT], MutableMapping[ElemT, ParamT]):
     """Base class for custom mappings to define parameters.
 
     Provides runtime type checks to ensure parameter values are `int` or `float`.
@@ -63,8 +72,6 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
     ----------
     mapping : dict or dict-like mapping
         Input data to be encapsulated in the ParamDict.
-    indexset : IndexSetBase
-        Keys of mapping encapsulated in an IndexSet.
 
     Raises
     ------
@@ -76,22 +83,18 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
     # ------------------
     # _data : dict
     #     Underlying dictionary of keys and parameter values.
-    # _indexset : IndexSetBase
-    #     Index-set of keys.
 
-    __slots__ = ('_data', '_indexset')
+    __slots__ = ('_data',)
 
-    def __init__(self, mapping: Mapping[ElemT, ParamT], /, *, indexset: IndexSetT) -> None:
+    def __init__(self, mapping: Mapping[ElemT, ParamT], /) -> None:
         if any(not self._is_valid_value_type(x) for x in mapping.values()):
             raise TypeError("input mapping's values should be either int or float")
 
         self._data: dict[ElemT, ParamT] = dict(mapping)
         """Underlying dictionary of parameter values."""
-        self._indexset: IndexSetT = indexset
-        """Index-set of keys."""
 
     @staticmethod
-    def _is_valid_value_type(value: ParamT) -> bool:
+    def _is_valid_value_type(value: Any) -> bool:
         """Check if the type of a value is valid (either int or float, excluding bool) or not.
 
         Parameters
@@ -104,28 +107,72 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
         """
         return isinstance(value, int | float) and not isinstance(value, bool)
 
+    def _validate_keys(self, keys: Collection[Any]) -> None:
+        """Validate new keys before inserting into ``_data``.
+
+        Parameters
+        ----------
+        keys : collection
+            Keys to validate.
+        """
+
+    def _on_keys_changed(self) -> None:
+        """Handle key insertions or removals."""
+
+    def _check_compatible_mapping(self, other: object) -> None:
+        """Reject incompatible mapping dimensions before merging or updating.
+
+        Parameters
+        ----------
+        other : object
+            Candidate mapping or iterable being merged.
+
+        Raises
+        ------
+        TypeError
+            If `other` is a custom mapping with incompatible dimensionality.
+        """
+        if _is_dict_base(other) and other._is_nd != self._is_nd:
+            raise TypeError(
+                f'{self.__class__.__name__} cannot be updated with {type(other).__name__}'
+            )
+
     def __setitem__(self, key: ElemT, value: ParamT, /) -> None:
         # Set `self[key]` to `value`.
-        if self._is_valid_value_type(value):
-            try:
-                if self._indexset._validate_elements([key]) and key not in self._data:
-                    self._indexset._add_unique_element(key)
-                    self._indexset._list.append(key)
-                self._data[key] = value
-            except Exception as exc:
-                self._reraise_exc_from_indexset(exc)
-        else:
+        if not self._is_valid_value_type(value):
             raise TypeError('`value` should be either int or float')
+        try:
+            in_data = key in self._data
+        except TypeError:
+            self._validate_keys([key])
+            raise
+        if in_data:
+            self._data[key] = value
+            return
+        self._validate_keys([key])
+        self._data[key] = value
+        self._on_keys_changed()
 
     def __delitem__(self, key: ElemT, /) -> None:
         # Remove `self[key]`.
         del self._data[key]
-        self._indexset.remove(key)
+        self._on_keys_changed()
 
     def clear(self) -> None:
         """Remove all items from the ParamDict."""
         self._data.clear()
-        self._indexset.clear()
+        self._on_keys_changed()
+
+    @overload
+    def pop(self, key: ElemT, /) -> ParamT: ...  # numpydoc ignore=GL08
+
+    @overload
+    def pop(self, key: ElemT, default: ParamT, /) -> ParamT: ...  # numpydoc ignore=GL08
+
+    @overload
+    def pop(
+        self, key: ElemT, default: DefaultT, /
+    ) -> ParamT | DefaultT: ...  # numpydoc ignore=GL08
 
     def pop(
         self, key: ElemT, default: DefaultT | _RAISE_KEYERROR = _raise_keyerror, /
@@ -146,12 +193,15 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
         KeyError
             If key not found in the ParamDict and `default` is not provided.
         """
-        if key in self._data:
-            self._indexset.remove(key)
         if isinstance(default, _RAISE_KEYERROR):
-            return self._data.pop(key)
-        else:
-            return self._data.pop(key, default)
+            val = self._data.pop(key)
+            self._on_keys_changed()
+            return val
+        if key in self._data:
+            val = self._data.pop(key)
+            self._on_keys_changed()
+            return val
+        return default
 
     def popitem(self) -> tuple[ElemT, ParamT]:
         """Remove and return the last inserted key and parameter value pair from the ParamDict.
@@ -167,7 +217,7 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
             If the ParamDict is empty.
         """
         item = self._data.popitem()
-        self._indexset.pop()
+        self._on_keys_changed()
         return item
 
     def setdefault(self, key: ElemT, default: ParamT, /) -> ParamT:
@@ -191,15 +241,65 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
         ValueError
             If `key` is invalid (e.g., tuple key of different length in ParamDictND).
         """
-        if self._is_valid_value_type(default):
-            try:
-                if self._indexset._validate_elements([key]) and key not in self._data:
-                    self._indexset._add_unique_element(key)
-                    self._indexset._list.append(key)
-                return self._data.setdefault(key, default)
-            except Exception as exc:
-                self._reraise_exc_from_indexset(exc)
-        raise TypeError('`default` should be either int or float')
+        if not self._is_valid_value_type(default):
+            raise TypeError('`default` should be either int or float')
+        try:
+            in_data = key in self._data
+        except TypeError:
+            self._validate_keys([key])
+            raise
+        if in_data:
+            return self._data[key]
+        self._validate_keys([key])
+        self._data[key] = default
+        self._on_keys_changed()
+        return default
+
+    def update(self, other: Any = (), /, **kwargs: ParamT) -> None:
+        """Update the ParamDict atomically with key/value pairs from `other` and `kwargs`.
+
+        Validates all incoming keys and values before mutating ``self`` so a validation failure
+        leaves the ParamDict unchanged.
+
+        Parameters
+        ----------
+        other : Mapping or iterable of (key, value), optional
+            Source of key/value pairs to insert or overwrite.
+        **kwargs : int or float
+            Additional keyword key/value pairs (for string-keyed ParamDict1D).
+
+        Raises
+        ------
+        TypeError
+            If `other` has incompatible dimensionality, invalid key types, or non-numeric values.
+        ValueError
+            If `other` introduces tuple keys of inconsistent or mismatched arity.
+        """
+        self._check_compatible_mapping(other)
+
+        new_items: dict[Any, Any] = {}
+        if _is_mapping(other):
+            new_items.update(other)
+        elif hasattr(other, 'keys'):
+            for k in other.keys():
+                new_items[k] = other[k]
+        else:
+            for k, v in other:
+                new_items[k] = v
+        if kwargs:
+            new_items.update(kwargs)
+
+        if not new_items:
+            return
+
+        self._validate_keys(new_items.keys())
+        if any(not self._is_valid_value_type(v) for v in new_items.values()):
+            raise TypeError("input mapping's values should be either int or float")
+
+        has_new_keys = not (new_items.keys() <= self._data.keys())
+        self._data.update(new_items)
+        if has_new_keys:
+            self._on_keys_changed()
 
     def _ensure_nonempty(self, stat_name: str) -> None:
         """Raise ``StatisticsError`` when calculating ``stat_name`` on an empty ParamDict.
@@ -214,15 +314,13 @@ class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
         StatisticsError
             If the ParamDict is empty.
         """
-        if not self:
+        if not self._data:
             raise statistics.StatisticsError(
                 f'Cannot calculate `{stat_name}` as the ParamDict is empty'
             )
 
 
-class ParamDict1D(
-    ParamDictBase[Elem1DT, ParamT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, ParamT]
-):
+class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
     """Custom mapping data structure to define parameters with 1-dim scalar keys.
 
     Requires all keys to be unique scalars (such as `int`, `str`, `pd.Timestamp`, etc.) and all
@@ -269,11 +367,6 @@ class ParamDict1D(
     {'JAN': 31, 'FEB': 28, 'MAR': 31}
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSet1D
-    #     Index-set of 1-dim scalar keys.
-
     __slots__ = ('_key_name', '_value_name')
 
     def __init__(
@@ -288,18 +381,86 @@ class ParamDict1D(
         self.value_name = value_name
 
         if mapping is None:
-            mapping = {}
-            indexset: IndexSet1D[Elem1DT] = IndexSet1D(name=self.key_name)
-            """Index-set of 1-dim scalar keys."""
+            super().__init__({})
         else:
             if not isinstance(mapping, abc.Mapping):
                 raise TypeError('input should be a dict or dict-like mapping')
-            try:
-                indexset = IndexSet1D(mapping, name=self.key_name)
-            except Exception as exc:
-                self._reraise_exc_from_indexset(exc, caller='IndexSet1D')
+            _check_all_scalars(mapping.keys(), noun='key')
+            super().__init__(mapping)
 
-        super().__init__(mapping, indexset=indexset)
+    def _validate_keys(self, keys: Collection[Any]) -> None:
+        """Validate new keys before inserting into ``_data``.
+
+        Parameters
+        ----------
+        keys : collection
+            Keys to validate.
+        """
+        _check_all_scalars(keys, noun='key')
+
+    @staticmethod
+    def _from_validated(
+        data: dict[Elem1DU, ParamValT],
+        *,
+        key_name: str | None = None,
+        value_name: str | None = None,
+    ) -> ParamDict1D[Elem1DU, ParamValT]:
+        """Construct a ParamDict1D directly from pre-validated data.
+
+        Parameters
+        ----------
+        data : dict
+            Validated mapping of scalar keys to numeric values.
+        key_name : str, optional
+            Optional key dimension name.
+        value_name : str, optional
+            Optional value name.
+
+        Returns
+        -------
+        ParamDict1D
+        """
+        obj = cast('ParamDict1D[Elem1DU, ParamValT]', object.__new__(ParamDict1D))
+        obj.key_name = key_name
+        obj.value_name = value_name
+        obj._data = data
+        return obj
+
+    def copy(self) -> ParamDict1D[Elem1DT, ParamT]:
+        """Return a shallow copy of the ParamDict1D.
+
+        Returns
+        -------
+        ParamDict1D
+        """
+        return ParamDict1D._from_validated(
+            self._data.copy(), key_name=self._key_name, value_name=self._value_name
+        )
+
+    def __copy__(self) -> ParamDict1D[Elem1DT, ParamT]:
+        return self.copy()
+
+    def __or__(self, other: Mapping[Any, Any]) -> ParamDict1D[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, DictNDMixin):
+            return NotImplemented
+        res: ParamDict1D[Any, Any] = self.copy()
+        res.update(other)
+        return res
+
+    def __ror__(self, other: Mapping[Any, Any]) -> ParamDict1D[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, DictNDMixin):
+            return NotImplemented
+        res: ParamDict1D[Any, Any] = ParamDict1D(
+            other, key_name=self._key_name, value_name=self._value_name
+        )
+        res._data.update(self._data)
+        return res
+
+    def __ior__(self, other: Mapping[Any, Any]) -> Self:
+        if not isinstance(other, abc.Mapping) or isinstance(other, DictNDMixin):
+            return NotImplemented
+        self.update(other)
+        return self
 
     def lookup(self, key: Elem1DT) -> ParamT | Literal[0]:
         """Get the parameter value for the specified key, or zero if it is not found.
@@ -350,8 +511,6 @@ class ParamDict1D(
         Raises
         ------
         ValueError
-            If the Series is empty.
-        ValueError
             If the Series index contains duplicate labels.
         TypeError
             If the Series has a MultiIndex (multi-level index).
@@ -380,24 +539,22 @@ class ParamDict1D(
         ParamDict1D: ITEM -> QTY
         {'chair': 200, 'desk': 500}
         """
-        if series.empty:
-            raise ValueError(f'{series.__class__.__name__} is empty')
         if getattr(series.index, 'nlevels', 1) > 1:
             raise TypeError(
                 'MultiIndex is not supported by ParamDict1D; use ParamDictND.from_series'
             )
-        IndexSet1D._check_allscalars(list(series.index))
-        if series.index.has_duplicates:
-            raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
+        if not series.empty:
+            _check_all_scalars(series.index, noun='key')
+            if series.index.has_duplicates:
+                raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
         if key_name is None and series.index.name is not None:
             key_name = str(series.index.name)
         if value_name is None and series.name is not None:
             value_name = str(series.name)
-        return ParamDict1D(
-            series.to_dict(),
-            key_name=key_name,
-            value_name=value_name,
-        )
+        data = series.to_dict()
+        if any(not cls._is_valid_value_type(v) for v in data.values()):
+            raise TypeError("input mapping's values should be either int or float")
+        return ParamDict1D._from_validated(data, key_name=key_name, value_name=value_name)
 
     @classmethod
     def from_dataframe(
@@ -431,8 +588,6 @@ class ParamDict1D(
         Raises
         ------
         ValueError
-            If the DataFrame is empty.
-        ValueError
             If the `key_col` contains duplicate values.
         KeyError
             If `key_col` or `value_col` is not found in DataFrame columns.
@@ -461,8 +616,6 @@ class ParamDict1D(
         ParamDict1D: ITEM -> QTY
         {'chair': 200, 'desk': 500}
         """
-        if df.empty:
-            raise ValueError(f'{df.__class__.__name__} is empty')
         s = df[value_col].set_axis(df[key_col])
         k_name = key_name if key_name is not None else key_col
         v_name = value_name if value_name is not None else value_col
@@ -616,9 +769,7 @@ class ParamDict1D(
         return statistics.median_low(self.values())
 
 
-class ParamDictND(
-    ParamDictBase[ElemNDT, ParamT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, ParamT]
-):
+class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
     """Custom mapping data structure to define parameters with N-dim tuple keys.
 
     Requires all keys to be unique tuples of the same length, each containing 'N' scalars (such as
@@ -671,12 +822,7 @@ class ParamDictND(
     {('A', 'B'): 10, ('B', 'C'): 20, ('A', 'C'): 15}
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSetND
-    #     Index-set of N-dim tuple keys.
-
-    __slots__ = ('_key_names', '_value_name')
+    __slots__ = ('_key_names', '_value_name', '_tuplelen', '_index_groups')
 
     def __init__(
         self,
@@ -688,20 +834,120 @@ class ParamDictND(
     ) -> None:
         self.key_names = key_names
         self.value_name = value_name
+        self._index_groups: dict[tuple[int, ...], IndexGroup[ElemNDT]] = {}
+        self._tuplelen: int | None = None
 
         if mapping is None:
-            mapping = {}
-            indexset: IndexSetND[ElemNDT] = IndexSetND(names=self.key_names)
-            """Index-set of N-dim tuple keys."""
+            super().__init__({})
         else:
             if not isinstance(mapping, abc.Mapping):
                 raise TypeError('input should be a dict or dict-like mapping')
-            try:
-                indexset = IndexSetND(mapping, names=self.key_names)
-            except Exception as exc:
-                self._reraise_exc_from_indexset(exc, caller='IndexSetND')
+            if mapping:
+                _check_all_tuples(mapping.keys(), noun='key')
+                self._tuplelen = _check_tuple_len(mapping.keys(), noun='key', cls_1d='ParamDict1D')
+            super().__init__(mapping)
 
-        super().__init__(mapping, indexset=indexset)
+    def _validate_keys(self, keys: Collection[Any]) -> None:
+        """Validate new keys before inserting into ``_data``.
+
+        Parameters
+        ----------
+        keys : collection
+            Keys to validate.
+        """
+        _check_all_tuples(keys, noun='key')
+        _check_tuple_len(keys, expected=self._tuplelen, noun='key', cls_1d='ParamDict1D')
+
+    def _on_keys_changed(self) -> None:
+        """Handle key insertions or removals."""
+        if self._index_groups:
+            self._index_groups.clear()
+        self._tuplelen = len(next(iter(self._data))) if self._data else None
+
+    @staticmethod
+    def _from_validated(
+        data: dict[ElemNDU, ParamValT],
+        *,
+        key_names: SequenceNotStr[str] | None = None,
+        value_name: str | None = None,
+        tuplelen: int | None = None,
+    ) -> ParamDictND[ElemNDU, ParamValT]:
+        """Construct a ParamDictND directly from pre-validated data.
+
+        Parameters
+        ----------
+        data : dict
+            Validated mapping of uniform N-dim tuple keys to numeric values.
+        key_names : sequence of str, optional
+            Optional dimension names for tuple keys.
+        value_name : str, optional
+            Optional value name.
+        tuplelen : int, optional
+            Arity of tuple keys, inferred from `data` if populated.
+
+        Returns
+        -------
+        ParamDictND
+        """
+        obj = cast('ParamDictND[ElemNDU, ParamValT]', object.__new__(ParamDictND))
+        obj._key_names = (
+            _validate_str_sequence(key_names, 'key_names') if key_names is not None else None
+        )
+        obj.value_name = value_name
+        obj._data = data
+        obj._index_groups = {}
+        obj._tuplelen = len(next(iter(data))) if tuplelen is None and data else tuplelen
+        return obj
+
+    def copy(self) -> ParamDictND[ElemNDT, ParamT]:
+        """Return a shallow copy of the ParamDictND.
+
+        Returns
+        -------
+        ParamDictND
+        """
+        return ParamDictND._from_validated(
+            self._data.copy(),
+            key_names=self._key_names,
+            value_name=self._value_name,
+            tuplelen=self._tuplelen,
+        )
+
+    def __copy__(self) -> ParamDictND[ElemNDT, ParamT]:
+        return self.copy()
+
+    def __getstate__(
+        self,
+    ) -> tuple[dict[ElemNDT, ParamT], list[str] | None, str | None, int | None]:
+        return (self._data, self._key_names, self._value_name, self._tuplelen)
+
+    def __setstate__(
+        self, state: tuple[dict[ElemNDT, ParamT], list[str] | None, str | None, int | None]
+    ) -> None:
+        self._data, self._key_names, self._value_name, self._tuplelen = state
+        self._index_groups = {}
+
+    def __or__(self, other: Mapping[Any, Any]) -> ParamDictND[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, Dict1DMixin):
+            return NotImplemented
+        res: ParamDictND[Any, Any] = self.copy()
+        res.update(other)
+        return res
+
+    def __ror__(self, other: Mapping[Any, Any]) -> ParamDictND[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, Dict1DMixin):
+            return NotImplemented
+        res: ParamDictND[Any, Any] = ParamDictND(
+            other, key_names=self._key_names, value_name=self._value_name
+        )
+        res.update(self._data)
+        return res
+
+    def __ior__(self, other: Mapping[Any, Any]) -> Self:
+        if not isinstance(other, abc.Mapping) or isinstance(other, Dict1DMixin):
+            return NotImplemented
+        self.update(other)
+        return self
 
     def lookup(
         self: ParamDictND[tuple[Unpack[Ts]], ParamT], *key: Unpack[Ts]
@@ -763,8 +1009,6 @@ class ParamDictND(
         Raises
         ------
         ValueError
-            If the Series is empty.
-        ValueError
             If the Series index contains duplicate labels.
         TypeError
             If the Series does not have a MultiIndex (multi-level index).
@@ -795,15 +1039,14 @@ class ParamDictND(
         ParamDictND: (ORIGIN, DEST) -> MILES
         {('Delhi', 'Seattle'): 11303, ('Delhi', 'Tokyo'): 5836}
         """
-        if series.empty:
-            raise ValueError(f'{series.__class__.__name__} is empty')
         if getattr(series.index, 'nlevels', 1) <= 1:
             raise TypeError(
                 'Single-level index is not supported by ParamDictND; use ParamDict1D.from_series'
             )
-        IndexSetND._check_alltuples(list(series.index))
-        if series.index.has_duplicates:
-            raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
+        if not series.empty:
+            _check_all_tuples(series.index, noun='key')
+            if series.index.has_duplicates:
+                raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
         if key_names is None:
             key_names = (
                 None
@@ -812,10 +1055,13 @@ class ParamDictND(
             )
         if value_name is None and series.name is not None:
             value_name = str(series.name)
-        return ParamDictND(
-            series.to_dict(),
-            key_names=key_names,
-            value_name=value_name,
+        # pandas-stubs types Series.to_dict() keys as Hashable even on MultiIndex Series
+        data = cast('dict[tuple[Hashable, ...], ParamValT]', series.to_dict())
+        if any(not cls._is_valid_value_type(v) for v in data.values()):
+            raise TypeError("input mapping's values should be either int or float")
+        tuplelen = series.index.nlevels if data else None
+        return ParamDictND._from_validated(
+            data, key_names=key_names, value_name=value_name, tuplelen=tuplelen
         )
 
     @classmethod
@@ -850,8 +1096,6 @@ class ParamDictND(
         Raises
         ------
         ValueError
-            If the DataFrame is empty.
-        ValueError
             If `key_cols` contains fewer than two column names.
         ValueError
             If the combination of `key_cols` contains duplicate rows.
@@ -879,12 +1123,12 @@ class ParamDictND(
         ...         'DIST': [11303, 7695],
         ...     }
         ... )
-        >>> ParamDictND.from_dataframe(df, key_cols=['ORI', 'DES'], value_col='DIST')
+        >>> ParamDictND.from_dataframe(df, key_cols=('ORI', 'DES'), value_col='DIST')
         ParamDictND: (ORI, DES) -> DIST
         {('Delhi', 'Seattle'): 11303, ('Seattle', 'Tokyo'): 7695}
         >>> ParamDictND.from_dataframe(
         ...     df,
-        ...     key_cols=['ORI', 'DES'],
+        ...     key_cols=('ORI', 'DES'),
         ...     value_col='DIST',
         ...     key_names=['ORIGIN', 'DEST'],
         ...     value_name='MILES',
@@ -892,8 +1136,6 @@ class ParamDictND(
         ParamDictND: (ORIGIN, DEST) -> MILES
         {('Delhi', 'Seattle'): 11303, ('Seattle', 'Tokyo'): 7695}
         """
-        if df.empty:
-            raise ValueError(f'{df.__class__.__name__} is empty')
         cols = list(key_cols)
         if len(cols) < 2:
             raise ValueError(
@@ -907,7 +1149,9 @@ class ParamDictND(
         v_name = value_name if value_name is not None else value_col
         return cls.from_series(s, key_names=k_names, value_name=v_name)
 
-    def _stat_values(self, stat_name: str, *pattern: Any) -> Collection[ParamT]:
+    def _stat_values(
+        self, stat_name: str, *pattern: Any, allow_empty_subset: bool = False
+    ) -> Collection[ParamT]:
         """Return parameter values to aggregate (subset if ``pattern`` is given, else all).
 
         Parameters
@@ -916,6 +1160,9 @@ class ParamDictND(
             Name of the statistic being calculated.
         *pattern : Any
             Optional key pattern (with wildcards) selecting a subset of values.
+        allow_empty_subset : bool, default ``False``
+            Whether to return an empty collection instead of raising ``StatisticsError`` when
+            ``pattern`` matches no keys.
 
         Returns
         -------
@@ -925,7 +1172,8 @@ class ParamDictND(
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty, or if ``pattern`` matches no keys and
+            `allow_empty_subset` is ``False``.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -934,7 +1182,12 @@ class ParamDictND(
             If the pattern has no wildcard or all wildcards.
         """
         self._ensure_nonempty(stat_name)
-        return self._subset_values(*pattern) if pattern else self.values()
+        vals = self._subset_values(*pattern) if pattern else self.values()
+        if not vals and not allow_empty_subset:
+            raise statistics.StatisticsError(
+                f'Cannot calculate `{stat_name}` as no keys matched the pattern'
+            )
+        return vals
 
     def sum(self, *pattern: Hashable) -> ParamT | Literal[0]:
         """Calculate the sum of all parameter values or a subset based on wildcard pattern.
@@ -977,9 +1230,10 @@ class ParamDictND(
         >>> demand.sum('*', 'A')
         16
         """
-        return _sum_values(vals) if (vals := self._stat_values('sum', *pattern)) else 0
+        vals = self._stat_values('sum', *pattern, allow_empty_subset=True)
+        return _sum_values(vals) if vals else 0
 
-    def min(self, *pattern: Hashable) -> ParamT | Literal[0]:
+    def min(self, *pattern: Hashable) -> ParamT:
         """Calculate the minimum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -996,7 +1250,7 @@ class ParamDictND(
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -1020,9 +1274,9 @@ class ParamDictND(
         >>> demand.min('*', 'A')
         16
         """
-        return min(vals) if (vals := self._stat_values('min', *pattern)) else 0
+        return min(self._stat_values('min', *pattern))
 
-    def max(self, *pattern: Hashable) -> ParamT | Literal[0]:
+    def max(self, *pattern: Hashable) -> ParamT:
         """Calculate the maximum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -1039,7 +1293,7 @@ class ParamDictND(
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -1063,7 +1317,7 @@ class ParamDictND(
         >>> demand.max('*', 'A')
         16
         """
-        return max(vals) if (vals := self._stat_values('max', *pattern)) else 0
+        return max(self._stat_values('max', *pattern))
 
     def mean(self, *pattern: Hashable) -> int | float:
         """Calculate the mean of all parameter values or a subset based on wildcard pattern.
@@ -1082,7 +1336,7 @@ class ParamDictND(
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -1106,7 +1360,7 @@ class ParamDictND(
         >>> demand.mean('*', 'A')
         16
         """
-        return statistics.mean(vals) if (vals := self._stat_values('mean', *pattern)) else 0
+        return statistics.mean(self._stat_values('mean', *pattern))
 
     def median(self, *pattern: Hashable) -> int | float:
         """Calculate the median of all parameter values or a subset based on wildcard pattern.
@@ -1125,7 +1379,7 @@ class ParamDictND(
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -1149,9 +1403,9 @@ class ParamDictND(
         >>> demand.median('*', 'A')
         16
         """
-        return statistics.median(vals) if (vals := self._stat_values('median', *pattern)) else 0
+        return statistics.median(self._stat_values('median', *pattern))
 
-    def median_high(self, *pattern: Hashable) -> ParamT | Literal[0]:
+    def median_high(self, *pattern: Hashable) -> ParamT:
         """Calculate the high median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -1168,7 +1422,7 @@ class ParamDictND(
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -1192,13 +1446,9 @@ class ParamDictND(
         >>> demand.median_high('*', 'A')
         16
         """
-        return (
-            statistics.median_high(vals)
-            if (vals := self._stat_values('median_high', *pattern))
-            else 0
-        )
+        return statistics.median_high(self._stat_values('median_high', *pattern))
 
-    def median_low(self, *pattern: Hashable) -> ParamT | Literal[0]:
+    def median_low(self, *pattern: Hashable) -> ParamT:
         """Calculate the low median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -1215,7 +1465,7 @@ class ParamDictND(
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -1239,8 +1489,4 @@ class ParamDictND(
         >>> demand.median_low('*', 'A')
         16
         """
-        return (
-            statistics.median_low(vals)
-            if (vals := self._stat_values('median_low', *pattern))
-            else 0
-        )
+        return statistics.median_low(self._stat_values('median_low', *pattern))

@@ -12,8 +12,8 @@ from typing import Any, Literal, final
 from gurobipy import LinExpr, Model, QuadExpr, Var, quicksum
 from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin, IndexSetT
-from .._index_sets import IndexSet1D, IndexSetND
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
 from .._param_dicts import ParamDict1D, ParamDictND
 from .._typing import (
     Elem1DT,
@@ -22,10 +22,16 @@ from .._typing import (
     ParamT,
     Ts,
 )
-from .._var_dict_base import VarDictBase, _validate_for_dot_1d, _validate_for_dot_Nd
+from .._var_dict_base import (
+    VarDictBase,
+    VarDictNDMixin,
+    _iter_dot_pairs,
+    _validate_for_dot_1d,
+    _validate_for_dot_Nd,
+)
 
 
-class VarDictCore(VarDictBase[ElemT, Var, IndexSetT]):
+class VarDictCore(VarDictBase[ElemT, Var]):
     """Base class for custom mappings to define gurobipy model variables.
 
     Provides runtime type checks to ensure variables are `gurobipy.Var` objects.
@@ -58,7 +64,7 @@ class VarDictCore(VarDictBase[ElemT, Var, IndexSetT]):
         gp_var_dict: Mapping[ElemT, Var],
         /,
         *,
-        indexset: IndexSetT,
+        indexset: IndexSetBase[ElemT],
         model: Model,
         vtype: str,
     ) -> None:
@@ -114,30 +120,14 @@ class VarDictCore(VarDictBase[ElemT, Var, IndexSetT]):
 
 
 @final
-class VarDict1D(
-    VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, Var]
-):  # numpydoc ignore=PR02
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, Var]):
     """Custom mappings to define gurobipy model variables with 1-dim scalar keys.
 
-    Parameters
-    ----------
-    gp_var_dict : dict or VarDict
-        Mapping of variable objects from gurobipy.
-    indexset : IndexSet1D
-        Keys of mapping encapsulated in IndexSet1D.
-    model : gurobipy.Model
-        The gurobipy model associated with the variable objects.
-    vtype : str
-        Variable type for new variable (`GRB.CONTINUOUS`, `GRB.BINARY`, `GRB.INTEGER`,
-        `GRB.SEMICONT`, or `GRB.SEMIINT`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDict1D`` is built through
+    :func:`opti_extensions.gurobipy.addVars`.
     """
-
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSet1D
-    #     Index-set of keys.
 
     __slots__ = ('_key_name', '_value_name')
 
@@ -167,7 +157,7 @@ class VarDict1D(
         instance = object.__new__(cls)
         instance.key_name = indexset.name
         instance.value_name = value_name
-        VarDictCore[Elem1DT, IndexSet1D[Elem1DT]].__init__(
+        VarDictCore[Elem1DT].__init__(
             instance, gp_var_dict, indexset=indexset, model=model, vtype=vtype
         )
         return instance
@@ -275,11 +265,11 @@ class VarDict1D(
     def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> LinExpr:
         """Sum the products of variables with corresponding coef from ParamDict1D, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDict1D.
+        Skips keys not found in the ParamDict1D (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          gp.quicksum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          gp.quicksum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -327,49 +317,39 @@ class VarDict1D(
         Compute dot product (three alternative ways):
 
         >>> node_select.dot(fixed_cost)
-        <gurobi.LinExpr: 100.0 node-select[A] + 200.0 node-select[B] + 0.0 node-select[C]>
+        <gurobi.LinExpr: 100.0 node-select[A] + 200.0 node-select[B]>
 
         >>> fixed_cost @ node_select
-        <gurobi.LinExpr: 100.0 node-select[A] + 200.0 node-select[B] + 0.0 node-select[C]>
+        <gurobi.LinExpr: 100.0 node-select[A] + 200.0 node-select[B]>
 
         >>> node_select @ fixed_cost
-        <gurobi.LinExpr: 100.0 node-select[A] + 200.0 node-select[B] + 0.0 node-select[C]>
+        <gurobi.LinExpr: 100.0 node-select[A] + 200.0 node-select[B]>
         """
         _validate_for_dot_1d(paramdict)
-        return quicksum(paramdict.get(k, 0) * v for k, v in self.items())
+        return quicksum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> LinExpr:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> LinExpr:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
 
 @final
-class VarDictND(
-    VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, Var]
-):  # numpydoc ignore=PR02
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, Var]):
     """Custom mappings to define gurobipy model variables with N-dim tuple keys.
 
-    Parameters
-    ----------
-    gp_var_dict : dict or VarDict
-        Mapping of variable objects from gurobipy.
-    indexset : IndexSetND
-        Keys of dictionary encapsulated in IndexSetND.
-    model : gurobipy.Model
-        The gurobipy model associated with the variable objects.
-    vtype : str
-        Variable type for new variable (`GRB.CONTINUOUS`, `GRB.BINARY`, `GRB.INTEGER`,
-        `GRB.SEMICONT`, or `GRB.SEMIINT`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDictND`` is built through
+    :func:`opti_extensions.gurobipy.addVars`.
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSetND
-    #     Index-set of keys.
-
-    __slots__ = ('_key_names', '_value_name')
+    __slots__ = ('_key_names', '_value_name', '_tuplelen', '_index_groups', '_value_groups')
 
     @deprecated(
         'This class is not meant to be instantiated; VarDictND is built through the '
@@ -397,7 +377,10 @@ class VarDictND(
         instance = object.__new__(cls)
         instance.key_names = indexset.names
         instance.value_name = value_name
-        VarDictCore[ElemNDT, IndexSetND[ElemNDT]].__init__(
+        instance._tuplelen = indexset._tuplelen
+        instance._index_groups = {}
+        instance._value_groups = {}
+        VarDictCore[ElemNDT].__init__(
             instance, gp_var_dict, indexset=indexset, model=model, vtype=vtype
         )
         return instance
@@ -445,7 +428,7 @@ class VarDictND(
         >>> arc_flow.lookup('X', 'Y')
         0
         """
-        return DictNDMixin[tuple[Unpack[Ts]], Var].lookup(self, *key)
+        return VarDictNDMixin[tuple[Unpack[Ts]], Var].lookup(self, *key)
 
     def sum(self, *pattern: Hashable) -> LinExpr:
         """Sum all variables, or a subset based on wildcard pattern, in an expression.
@@ -503,7 +486,7 @@ class VarDictND(
         <gurobi.LinExpr: 0.0>
         """
         if pattern:
-            return quicksum(self._subset_values(*pattern))
+            return quicksum(self._get_matched_values(*pattern))
 
         return quicksum(self.values())
 
@@ -564,18 +547,18 @@ class VarDictND(
         <gurobi.LinExpr: 0.0>
         """
         if pattern:
-            vals = self._subset_values(*pattern)
+            vals = self._get_matched_values(*pattern)
             return quicksum(v**2 for v in vals) if vals else LinExpr()
         return quicksum(v**2 for v in self.values())
 
     def dot(self, paramdict: ParamDictND[Any, ParamT]) -> LinExpr:
         """Sum the products of variables with corresponding coef from ParamDictND, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDictND.
+        Skips keys not found in the ParamDictND (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          gp.quicksum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          gp.quicksum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -626,17 +609,23 @@ class VarDictND(
         Compute dot product (three alternative ways):
 
         >>> arc_flow.dot(cost)
-        <gurobi.LinExpr: 10.0 arc-flow[A,B] + 20.0 arc-flow[B,C] + 0.0 arc-flow[C,B]>
+        <gurobi.LinExpr: 10.0 arc-flow[A,B] + 20.0 arc-flow[B,C]>
 
         >>> cost @ arc_flow
-        <gurobi.LinExpr: 10.0 arc-flow[A,B] + 20.0 arc-flow[B,C] + 0.0 arc-flow[C,B]>
+        <gurobi.LinExpr: 10.0 arc-flow[A,B] + 20.0 arc-flow[B,C]>
 
         >>> arc_flow @ cost
-        <gurobi.LinExpr: 10.0 arc-flow[A,B] + 20.0 arc-flow[B,C] + 0.0 arc-flow[C,B]>
+        <gurobi.LinExpr: 10.0 arc-flow[A,B] + 20.0 arc-flow[B,C]>
         """
-        _validate_for_dot_Nd(self._indexset, paramdict)
-        return quicksum(paramdict.get(k, 0) * v for k, v in self.items())
+        _validate_for_dot_Nd(self._tuplelen, paramdict)
+        return quicksum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDictND[Any, ParamT]) -> LinExpr:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDictND[Any, ParamT]) -> LinExpr:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)

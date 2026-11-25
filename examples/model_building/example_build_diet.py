@@ -301,7 +301,7 @@ prob.optimize()
 # %%
 print(f'var: {"value" :>20}')
 print('-' * 25)
-for k, v in prob.getSolution(buy).items():
+for k, v in prob.getSolution(dict(buy)).items():
     if abs(v) > 1e-6:
         name = f'{buy.value_name}[{k}]:'
         print(f'{name:<15}  {v :>8.4f}')

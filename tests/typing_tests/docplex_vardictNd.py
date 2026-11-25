@@ -176,9 +176,10 @@ add_variables(mdl, idx_2d_wide, 'C', lb=p_1d)  # type: ignore[call-overload]
 add_variables(mdl, idx_2d_wide, 'C', lb=p_3d)  # type: ignore[call-overload]
 v_2d.dot(p_1d)  # type: ignore[call-overload]
 v_2d.dot(p_3d)  # type: ignore[arg-type]
+assert_type(v_2d.to_indexset(), IndexSetND[tuple[str, int]])
 _ = v_2d @ p_1d  # type: ignore[operator]
-_ = v_2d @ p_3d  # type: ignore[arg-type]
-_ = p_3d @ v_2d  # type: ignore[arg-type]
+_ = v_2d @ p_3d  # type: ignore[operator]
+_ = p_3d @ v_2d  # type: ignore[operator]
 
 
 class BadVarDictND(VarDictND[tuple[str, int]]):  # type: ignore[misc]

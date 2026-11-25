@@ -2,6 +2,7 @@
 # This file is part of the `opti-extensions` package, which is released under
 # the Apache Licence, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 
+from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from typing import Literal, NoReturn, final, overload
 
@@ -11,8 +12,8 @@ from highspy import HighsVarType
 from highspy.highs import highs_linear_expression, highs_var
 from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin, IndexSetT
-from .._index_sets import IndexSet1D, IndexSetND
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
 from .._param_dicts import ParamDict1D, ParamDictND
 from .._typing import (
     S1,
@@ -33,9 +34,9 @@ from .._typing import (
     ParamT,
     Ts,
 )
-from .._var_dict_base import VarDictBase
+from .._var_dict_base import VarDictBase, VarDictNDMixin
 
-class VarDictCore(VarDictBase[ElemT, _highs.highs_var, IndexSetT]):
+class VarDictCore(VarDictBase[ElemT, _highs.highs_var]):
     _Highs: HighsModel
     _type: HighsVarType
     def __init__(
@@ -43,7 +44,7 @@ class VarDictCore(VarDictBase[ElemT, _highs.highs_var, IndexSetT]):
         highs_var_dict: Mapping[ElemT, highs_var],
         /,
         *,
-        indexset: IndexSetT,
+        indexset: IndexSetBase[ElemT],
         model: HighsModel,
         type: HighsVarType,
     ) -> None: ...
@@ -55,7 +56,7 @@ class VarDictCore(VarDictBase[ElemT, _highs.highs_var, IndexSetT]):
     def _validate_highs_var_dict(highs_var_dict: Mapping[ElemT, highs_var]) -> None: ...
 
 @final
-class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, _highs.highs_var]):
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, _highs.highs_var]):
     @deprecated(
         'This class is not meant to be instantiated; VarDict1D is built through the '
         'opti_extensions.highspy.addVariables function',
@@ -85,11 +86,18 @@ class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, 
     def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> highs_linear_expression: ...
     @overload
     def dot(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> highs_linear_expression: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> highs_linear_expression: ...
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> highs_linear_expression: ...
 
 @final
-class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, _highs.highs_var]):
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, _highs.highs_var]):
+    _value_groups: dict[tuple[int, ...], defaultdict[tuple[Hashable, ...], list[_highs.highs_var]]]
     @deprecated(
         'This class is not meant to be instantiated; VarDictND is built through the '
         'opti_extensions.highspy.addVariables function',
@@ -211,5 +219,67 @@ class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, 
         self,
         paramdict: ParamDictND[tuple[Hashable, ...], ParamT],
     ) -> highs_linear_expression: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> highs_linear_expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[Elem5DT],
+        paramdict: ParamDictND[Elem5DU, ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __matmul__(
+        self,
+        paramdict: ParamDictND[tuple[Hashable, ...], ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[Elem5DT],
+        paramdict: ParamDictND[Elem5DU, ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> highs_linear_expression: ...
+    @overload
+    def __rmatmul__(
+        self,
+        paramdict: ParamDictND[tuple[Hashable, ...], ParamT],
+    ) -> highs_linear_expression: ...

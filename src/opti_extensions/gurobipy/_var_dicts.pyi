@@ -2,14 +2,15 @@
 # This file is part of the `opti-extensions` package, which is released under
 # the Apache Licence, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 
+from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from typing import Literal, final, overload
 
 from gurobipy import LinExpr, Model, QuadExpr, Var
 from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin, IndexSetT
-from .._index_sets import IndexSet1D, IndexSetND
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
 from .._param_dicts import ParamDict1D, ParamDictND
 from .._typing import (
     S1,
@@ -30,9 +31,9 @@ from .._typing import (
     ParamT,
     Ts,
 )
-from .._var_dict_base import VarDictBase
+from .._var_dict_base import VarDictBase, VarDictNDMixin
 
-class VarDictCore(VarDictBase[ElemT, Var, IndexSetT]):
+class VarDictCore(VarDictBase[ElemT, Var]):
     _Model: Model
     _VType: str
     def __init__(
@@ -40,7 +41,7 @@ class VarDictCore(VarDictBase[ElemT, Var, IndexSetT]):
         gp_var_dict: Mapping[ElemT, Var],
         /,
         *,
-        indexset: IndexSetT,
+        indexset: IndexSetBase[ElemT],
         model: Model,
         vtype: str,
     ) -> None: ...
@@ -52,7 +53,7 @@ class VarDictCore(VarDictBase[ElemT, Var, IndexSetT]):
     def _validate_gp_var_dict(gp_var_dict: Mapping[ElemT, Var]) -> None: ...
 
 @final
-class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, Var]):
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, Var]):
     @deprecated(
         'This class is not meant to be instantiated; VarDict1D is built through the '
         'opti_extensions.gurobipy.addVars function',
@@ -77,11 +78,18 @@ class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, 
     def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinExpr: ...
     @overload
     def dot(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> LinExpr: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinExpr: ...
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> LinExpr: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinExpr: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> LinExpr: ...
 
 @final
-class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, Var]):
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, Var]):
+    _value_groups: dict[tuple[int, ...], defaultdict[tuple[Hashable, ...], list[Var]]]
     @deprecated(
         'This class is not meant to be instantiated; VarDictND is built through the '
         'opti_extensions.gurobipy.addVars function',
@@ -260,5 +268,59 @@ class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, 
     ) -> LinExpr: ...
     @overload
     def dot(self, paramdict: ParamDictND[tuple[Hashable, ...], ParamT]) -> LinExpr: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> LinExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[Elem5DT], paramdict: ParamDictND[Elem5DU, ParamT]
+    ) -> LinExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __matmul__(self, paramdict: ParamDictND[tuple[Hashable, ...], ParamT]) -> LinExpr: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> LinExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[Elem5DT], paramdict: ParamDictND[Elem5DU, ParamT]
+    ) -> LinExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> LinExpr: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDictND[tuple[Hashable, ...], ParamT]) -> LinExpr: ...

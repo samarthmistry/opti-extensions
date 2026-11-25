@@ -38,10 +38,36 @@ def test_indexset1d_from_series_with_custom_name():
     assert res.name == 'CUSTOM'
 
 
-def test_indexset1d_from_series_empty_err():
-    s = pd.Series(dtype=int)
-    with pytest.raises(ValueError, match='Series is empty'):
-        IndexSet1D.from_series(s)
+def test_indexset1d_from_series_empty():
+    s = pd.Series(dtype=int, name='EMPTY_S')
+    res = IndexSet1D.from_series(s)
+    assert_sets_same(res, IndexSet1D(name='EMPTY_S'))
+    assert res.name == 'EMPTY_S'
+
+
+def test_indexset1d_from_dataframe_basic():
+    df = pd.DataFrame({'CITY': ['Delhi', 'Seattle', 'Tokyo'], 'POP': [32, 4, 37]})
+    res = IndexSet1D.from_dataframe(df, column='CITY')
+    assert_sets_same(res, IndexSet1D(['Delhi', 'Seattle', 'Tokyo'], name='CITY'))
+    res_named = IndexSet1D.from_dataframe(df, column='CITY', name='CUSTOM')
+    assert_sets_same(res_named, IndexSet1D(['Delhi', 'Seattle', 'Tokyo'], name='CUSTOM'))
+
+
+def test_indexset1d_from_dataframe_empty_and_err():
+    df_empty = pd.DataFrame(columns=['CITY', 'POP'])
+    res = IndexSet1D.from_dataframe(df_empty, column='CITY')
+    assert_sets_same(res, IndexSet1D(name='CITY'))
+
+    df_dup = pd.DataFrame({'CITY': ['Delhi', 'Delhi']})
+    with pytest.raises(ValueError):
+        IndexSet1D.from_dataframe(df_dup, column='CITY')
+
+    df_bad = pd.DataFrame({'CITY': [['Delhi'], ['Tokyo']]})
+    with pytest.raises(TypeError):
+        IndexSet1D.from_dataframe(df_bad, column='CITY')
+
+    with pytest.raises(KeyError):
+        IndexSet1D.from_dataframe(df_empty, column='MISSING')
 
 
 def test_indexset1d_from_series_duplicate_err():
@@ -82,10 +108,11 @@ def test_indexset1d_from_index_with_custom_name():
     assert res.name == 'CUSTOM'
 
 
-def test_indexset1d_from_index_empty_err():
-    idx = pd.Index([])
-    with pytest.raises(ValueError, match='Index is empty'):
-        IndexSet1D.from_index(idx)
+def test_indexset1d_from_index_empty():
+    idx = pd.Index([], name='EMP')
+    res = IndexSet1D.from_index(idx)
+    assert_sets_same(res, IndexSet1D(name='EMP'))
+    assert res.name == 'EMP'
 
 
 def test_indexset1d_from_index_multiindex_err():
@@ -171,10 +198,20 @@ def test_indexsetnd_from_dataframe_datetime_timedelta_consistency():
     assert iset[0] in pdict
 
 
-def test_indexsetnd_from_dataframe_empty_err():
+def test_indexsetnd_from_dataframe_empty():
     df = pd.DataFrame(columns=['A', 'B'])
-    with pytest.raises(ValueError, match='DataFrame is empty'):
-        IndexSetND.from_dataframe(df)
+    res = IndexSetND.from_dataframe(df)
+    assert_sets_same(res, IndexSetND(names=['A', 'B']))
+    assert res.names == ['A', 'B']
+    assert res._tuplelen is None
+
+    df_empty_0col = pd.DataFrame()
+    with pytest.raises(ValueError):
+        IndexSetND.from_dataframe(df_empty_0col)
+
+    df_empty_1col = pd.DataFrame(columns=['A'])
+    with pytest.raises(ValueError):
+        IndexSetND.from_dataframe(df_empty_1col)
 
 
 def test_indexsetnd_from_dataframe_duplicate_err():
@@ -220,10 +257,12 @@ def test_indexsetnd_from_index_single_level_err():
         IndexSetND.from_index(idx)
 
 
-def test_indexsetnd_from_index_empty_err():
+def test_indexsetnd_from_index_empty():
     mi = pd.MultiIndex.from_tuples([], names=['A', 'B'])
-    with pytest.raises(ValueError, match='MultiIndex is empty'):
-        IndexSetND.from_index(mi)
+    res = IndexSetND.from_index(mi)
+    assert_sets_same(res, IndexSetND(names=['A', 'B']))
+    assert res.names == ['A', 'B']
+    assert res._tuplelen is None
 
 
 def test_indexsetnd_from_index_duplicate_err():
@@ -253,10 +292,12 @@ def test_paramdict1d_from_series_custom_names():
     assert res.value_name == 'QTY'
 
 
-def test_paramdict1d_from_series_empty_err():
-    s = pd.Series(dtype=int)
-    with pytest.raises(ValueError, match='Series is empty'):
-        ParamDict1D.from_series(s)
+def test_paramdict1d_from_series_empty():
+    s = pd.Series(dtype=int, index=pd.Index([], name='K'), name='V')
+    res = ParamDict1D.from_series(s)
+    assert res == ParamDict1D()
+    assert res.key_name == 'K'
+    assert res.value_name == 'V'
 
 
 def test_paramdict1d_from_series_duplicate_idx_err():
@@ -314,10 +355,12 @@ def test_paramdict1d_from_dataframe_custom_names():
     assert res.value_name == 'QTY'
 
 
-def test_paramdict1d_from_dataframe_empty_err():
+def test_paramdict1d_from_dataframe_empty():
     df = pd.DataFrame(columns=['PRODUCT', 'UNITS'])
-    with pytest.raises(ValueError, match='DataFrame is empty'):
-        ParamDict1D.from_dataframe(df, key_col='PRODUCT', value_col='UNITS')
+    res = ParamDict1D.from_dataframe(df, key_col='PRODUCT', value_col='UNITS')
+    assert res == ParamDict1D()
+    assert res.key_name == 'PRODUCT'
+    assert res.value_name == 'UNITS'
 
 
 def test_paramdict1d_from_dataframe_duplicate_keys_err():
@@ -381,11 +424,14 @@ def test_paramdictnd_from_series_none_level_names():
     assert res.value_name is None
 
 
-def test_paramdictnd_from_series_empty_err():
+def test_paramdictnd_from_series_empty():
     mi = pd.MultiIndex.from_tuples([], names=['A', 'B'])
-    s = pd.Series(dtype=float, index=mi)
-    with pytest.raises(ValueError, match='Series is empty'):
-        ParamDictND.from_series(s)
+    s = pd.Series(dtype=float, index=mi, name='VAL')
+    res = ParamDictND.from_series(s)
+    assert res == ParamDictND()
+    assert res.key_names == ['A', 'B']
+    assert res.value_name == 'VAL'
+    assert res._tuplelen is None
 
 
 def test_paramdictnd_from_series_duplicate_idx_err():
@@ -461,10 +507,13 @@ def test_paramdictnd_from_dataframe_custom_names():
     assert res.value_name == 'MILES'
 
 
-def test_paramdictnd_from_dataframe_empty_err():
+def test_paramdictnd_from_dataframe_empty():
     df = pd.DataFrame(columns=['ORI', 'DES', 'DIST'])
-    with pytest.raises(ValueError, match='DataFrame is empty'):
-        ParamDictND.from_dataframe(df, key_cols=['ORI', 'DES'], value_col='DIST')
+    res = ParamDictND.from_dataframe(df, key_cols=['ORI', 'DES'], value_col='DIST')
+    assert res == ParamDictND()
+    assert res.key_names == ['ORI', 'DES']
+    assert res.value_name == 'DIST'
+    assert res._tuplelen is None
 
 
 def test_paramdictnd_from_dataframe_empty_key_cols_err():

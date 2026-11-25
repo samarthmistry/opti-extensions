@@ -84,6 +84,7 @@ assert_type(s_wide - s_str, IndexSet1D[str | int])
 s_str &= s_wide
 s_str -= s_wide
 assert_type(s_str, IndexSet1D[str])
+assert_type(s_str.copy(), IndexSet1D[str])
 
 # Negative checks
 IndexSet1D([[1, 2]])  # type: ignore[type-var]

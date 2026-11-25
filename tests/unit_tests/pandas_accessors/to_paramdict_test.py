@@ -89,10 +89,30 @@ def test_to_paramdict_keyname(input, keyname, attrname):
     assert getattr(param, attrname) == keyname
 
 
-@pytest.mark.parametrize('input', [pd.Series(name='EMP'), pd.DataFrame(columns=['EMP'])])
-def test_to_paramdict_emp_valerr(input):
-    with pytest.raises(ValueError):
-        input.opti.to_paramdict()
+@pytest.mark.parametrize(
+    'input, expected_cls, expected_valname',
+    [
+        (pd.Series(name='EMP'), ParamDict1D, 'EMP'),
+        (pd.DataFrame(columns=['EMP']), ParamDict1D, 'EMP'),
+        (
+            pd.Series(
+                dtype=float, index=pd.MultiIndex.from_tuples([], names=['K1', 'K2']), name='V'
+            ),
+            ParamDictND,
+            'V',
+        ),
+        (
+            pd.DataFrame(columns=['V'], index=pd.MultiIndex.from_tuples([], names=['K1', 'K2'])),
+            ParamDictND,
+            'V',
+        ),
+    ],
+)
+def test_to_paramdict_emp_pass(input, expected_cls, expected_valname):
+    res = input.opti.to_paramdict()
+    assert type(res) is expected_cls
+    assert res == expected_cls()
+    assert res.value_name == expected_valname
 
 
 @pytest.mark.parametrize(
@@ -105,6 +125,11 @@ def test_to_paramdict_emp_valerr(input):
 def test_to_paramdict_multiple_cols_valerr(input):
     with pytest.raises(ValueError):
         input.opti.to_paramdict()
+
+
+def test_to_paramdict_empty_0col_df_valerr():
+    with pytest.raises(ValueError, match='no columns'):
+        pd.DataFrame().opti.to_paramdict()
 
 
 @pytest.mark.parametrize(

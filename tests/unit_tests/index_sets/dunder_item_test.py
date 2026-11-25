@@ -252,7 +252,7 @@ def test_tupleset_setitem_slice_empty_clears_cache_and_tuplelen(setNd_012):
     _ = setNd_012.subset(0, '*')
     setNd_012[:] = []
     assert not setNd_012._index_groups
-    assert not hasattr(setNd_012, '_tuplelen')
+    assert setNd_012._tuplelen is None
     setNd_012.append((1, 2, 3))
     assert_sets_same(setNd_012, IndexSetND([(1, 2, 3)]))
 

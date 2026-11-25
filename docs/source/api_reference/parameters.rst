@@ -41,11 +41,14 @@ Mapping operations
 .. autosummary::
 
    ParamDict1D.clear
+   ParamDict1D.copy
    ParamDict1D.get
    ParamDict1D.lookup
    ParamDict1D.pop
    ParamDict1D.popitem
    ParamDict1D.setdefault
+   ParamDict1D.to_indexset
+   ParamDict1D.update
 
 Views
 -----
@@ -89,11 +92,14 @@ Mapping operations
 .. autosummary::
 
    ParamDictND.clear
+   ParamDictND.copy
    ParamDictND.get
    ParamDictND.lookup
    ParamDictND.pop
    ParamDictND.popitem
    ParamDictND.setdefault
+   ParamDictND.to_indexset
+   ParamDictND.update
 
 Efficient subset selection
 --------------------------

@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pandas as pd
 from typing_extensions import assert_type
 
-from opti_extensions import ParamDictND
+from opti_extensions import IndexSetND, ParamDict1D, ParamDictND
 
 
 class Color(Enum):
@@ -133,28 +133,43 @@ sum_int: int = p_num.sum('*', 1)
 assert_type(p_f_nd.sum('*', 1), float | Literal[0])
 assert_type(p_num.min(), int)
 min_int: int = p_num.min('A', '*')
-assert_type(p_f_nd.min('A', '*'), float | Literal[0])
+assert_type(p_f_nd.min('A', '*'), float)
 assert_type(p_num.max(), int)
 max_int: int = p_num.max('*', 1)
-assert_type(p_f_nd.max('*', 1), float | Literal[0])
+assert_type(p_f_nd.max('*', 1), float)
 assert_type(p_num.mean(), int | float)
 assert_type(p_num.mean('*', 1), int | float)
 assert_type(p_num.median(), int | float)
 assert_type(p_num.median_high(), int)
+assert_type(p_f_nd.median_high('A', '*'), float)
 assert_type(p_num.median_low(), int)
+assert_type(p_f_nd.median_low('*', 1), float)
 
 # Positive checks: 5D+ wildcard queries accepted when arity >= 5
 p_5d = ParamDictND({('A', 1, 2, 3, 4): 1.5})
 assert_type(p_5d.sum('A', '*', '*', '*', '*'), float | Literal[0])
 
-# Negative checks: Composition blocks dict / MutableMapping assignment & unsupported dict methods
+# Positive checks: MutableMapping assignability, copy, to_indexset, update & merge (| / |=)
+mut_m_nd: MutableMapping[tuple[str, int], int] = p_num
+assert_type(p_num.copy(), ParamDictND[tuple[str, int], int])
+assert_type(p_num.to_indexset(), IndexSetND[tuple[str, int]])
+p_num.update({('A', 1): 2})
+assert_type(p_num | {('A', 1): 2}, ParamDictND[tuple[str, int], int])
+assert_type({('A', 1): 2} | p_num, ParamDictND[tuple[str, int], int])
+assert_type(p_num | ParamDictND({('B', 2): 3.5}), ParamDictND[tuple[str, int], int | float])
+p_num |= {('A', 1): 2}
+
+# Negative checks: Composition blocks dict assignment, fromkeys, cross-arity / 1D-vs-ND merge
 d_nd_bad: dict[tuple[str, int], int] = p_num  # type: ignore[assignment]
-mut_m_nd: MutableMapping[tuple[str, int], int] = p_num  # type: ignore[assignment]
-p_num.copy()  # type: ignore[attr-defined]
-p_num.update({('A', 1): 2})  # type: ignore[attr-defined]
 ParamDictND.fromkeys([('A', 1)])  # type: ignore[attr-defined]
-_ = p_num | {('A', 1): 2}  # type: ignore[operator]
-_ = {('A', 1): 2} | p_num  # type: ignore[operator]
+_flag: bool = True
+p_3d = ParamDictND({('A', 1, 2): 3})
+_ = p_num | p_3d  # type: ignore[operator]
+if _flag:
+    _ = p_num | ParamDict1D({'A': 1})  # type: ignore[deprecated]
+p_num |= p_3d  # type: ignore[arg-type]
+p_1d_tmp = ParamDict1D({'A': 1})
+p_num |= p_1d_tmp  # type: ignore[arg-type]
 
 # Negative checks: Wrong arity lookup
 p_num.lookup('A')  # type: ignore[call-arg]
@@ -162,7 +177,6 @@ p_num.lookup('A', 1, 2)  # type: ignore[call-arg]
 
 # Negative checks: Invalid wildcard patterns, unhashable & 0/1-tuple traps & 5D+ arity trap
 ParamDictND({([1, 2], 'a'): 1})  # type: ignore[type-var]
-_flag: bool = True
 if _flag:
     ParamDictND({(): 1})  # type: ignore[deprecated]
 if _flag:
@@ -175,6 +189,3 @@ p_num.subset_keys('A')  # type: ignore[call-overload]
 p_num.subset_values(123, '*')  # type: ignore[call-overload]
 p_num.sum('A', 'wrong')  # type: ignore[call-overload]
 p_num.sum(1, 2, 3, 4, 5)  # type: ignore[call-overload]
-
-# Negative checks: In-place union blocked (checked last so p_num is not widened earlier)
-p_num |= {('A', 1): 2}  # type: ignore[operator]

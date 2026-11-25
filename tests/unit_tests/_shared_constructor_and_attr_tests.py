@@ -204,10 +204,11 @@ def test_vardict_isinstance_mapping(model, add_vars_fn, add_vars_kwargs, indexse
     assert not isinstance(v, dict)
     assert isinstance(v, abc.Mapping)
     assert not isinstance(v, abc.MutableMapping)
+    assert not hasattr(v, '__dict__')
     assert list(v) == list(v.keys())
 
 
-def test_vardict_isolates_indexset_from_caller_mutation(model, add_vars_fn, add_vars_kwargs):
+def test_vardict_isolates_from_caller_mutation_and_to_indexset(model, add_vars_fn, add_vars_kwargs):
     s1 = IndexSet1D(['C', 'A', 'B'], name='ORIG')
     v1 = add_vars_fn(model, s1, **add_vars_kwargs)
     s1.append('D')
@@ -215,9 +216,16 @@ def test_vardict_isolates_indexset_from_caller_mutation(model, add_vars_fn, add_
     s1.sort()
     s1.reverse()
     s1.name = 'NEW'
-    assert list(v1._indexset) == ['C', 'A', 'B']
-    assert 'D' not in v1._indexset
-    assert v1._indexset.name == 'ORIG'
+    assert list(v1) == ['C', 'A', 'B']
+    assert 'D' not in v1
+    assert v1.key_name == 'ORIG'
+
+    to_s1 = v1.to_indexset()
+    assert isinstance(to_s1, IndexSet1D)
+    assert list(to_s1) == ['C', 'A', 'B']
+    assert to_s1.name == 'ORIG'
+    to_s1.append('X')
+    assert 'X' not in v1
 
     s2 = IndexSetND([('B', 0), ('A', 0), ('A', 1)], names=['X', 'Y'])
     v2 = add_vars_fn(model, s2, **add_vars_kwargs)
@@ -229,8 +237,18 @@ def test_vardict_isolates_indexset_from_caller_mutation(model, add_vars_fn, add_
     s2._names.append('Z')
     assert v2.subset_keys('A', '*') == [('A', 0), ('A', 1)]
     assert len(v2.subset_values('B', '*')) == 1
-    assert v2._indexset.names == ['X', 'Y']
+    assert v2.key_names == ['X', 'Y']
+    kn = v2.key_names
+    assert kn is not None
+    kn.append('EXTRA')
+    assert v2.key_names == ['X', 'Y']
     s2.names = ['P', 'Q']
-    assert v2._indexset.names == ['X', 'Y']
+    assert v2.key_names == ['X', 'Y']
     s2.clear()
-    assert list(v2._indexset) == [('B', 0), ('A', 0), ('A', 1)]
+    assert list(v2) == [('B', 0), ('A', 0), ('A', 1)]
+
+    to_s2 = v2.to_indexset()
+    assert isinstance(to_s2, IndexSetND)
+    assert list(to_s2) == [('B', 0), ('A', 0), ('A', 1)]
+    assert to_s2.names == ['X', 'Y']
+    assert v1 != v2

@@ -22,6 +22,7 @@ df: pd.DataFrame = pd.DataFrame({'k': ['A', 'B'], 'k2': [1, 2], 'v': [10, 20]})
 # Positive checks: IndexSet1D / IndexSetND constructors
 assert_type(IndexSet1D.from_series(s_str), IndexSet1D[str])
 assert_type(IndexSet1D.from_series(s_int), IndexSet1D[int])
+assert_type(IndexSet1D.from_dataframe(df, column='k'), IndexSet1D[Any])
 assert_type(IndexSet1D.from_index(idx_str), IndexSet1D[str])
 assert_type(IndexSetND.from_dataframe(df), IndexSetND[tuple[Hashable, ...]])
 assert_type(IndexSetND.from_index(multi_idx), IndexSetND[tuple[Hashable, ...]])

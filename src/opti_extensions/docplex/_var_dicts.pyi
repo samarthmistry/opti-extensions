@@ -2,6 +2,7 @@
 # This file is part of the `opti-extensions` package, which is released under
 # the Apache Licence, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 
+from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from typing import Literal, final, overload
 
@@ -13,8 +14,8 @@ from docplex.mp.quad import QuadExpr
 from docplex.mp.vartype import VarType
 from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin, IndexSetT
-from .._index_sets import IndexSet1D, IndexSetND
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
 from .._param_dicts import ParamDict1D, ParamDictND
 from .._typing import (
     S1,
@@ -35,9 +36,9 @@ from .._typing import (
     ParamT,
     Ts,
 )
-from .._var_dict_base import VarDictBase
+from .._var_dict_base import VarDictBase, VarDictNDMixin
 
-class VarDictCore(VarDictBase[ElemT, _dvar.Var, IndexSetT]):
+class VarDictCore(VarDictBase[ElemT, _dvar.Var]):
     _model: Model
     _vartype: VarType
     def __init__(
@@ -45,7 +46,7 @@ class VarDictCore(VarDictBase[ElemT, _dvar.Var, IndexSetT]):
         docpx_var_dict: Mapping[ElemT, Var],
         /,
         *,
-        indexset: IndexSetT,
+        indexset: IndexSetBase[ElemT],
         model: Model,
         vartype: VarType,
     ) -> None: ...
@@ -57,7 +58,7 @@ class VarDictCore(VarDictBase[ElemT, _dvar.Var, IndexSetT]):
     def _validate_docpx_var_dict(docpx_var_dict: Mapping[ElemT, Var]) -> None: ...
 
 @final
-class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, _dvar.Var]):
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, _dvar.Var]):
     @deprecated(
         'This class is not meant to be instantiated; VarDict1D is built through the '
         'opti_extensions.docplex.add_variables function',
@@ -82,11 +83,18 @@ class VarDict1D(VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, 
     def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinearExpr | ZeroExpr: ...
     @overload
     def dot(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> LinearExpr | ZeroExpr: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __matmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDict1D[Elem1DU, ParamT]) -> LinearExpr | ZeroExpr: ...
 
 @final
-class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, _dvar.Var]):
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, _dvar.Var]):
+    _value_groups: dict[tuple[int, ...], defaultdict[tuple[Hashable, ...], list[_dvar.Var]]]
     @deprecated(
         'This class is not meant to be instantiated; VarDictND is built through the '
         'opti_extensions.docplex.add_variables function',
@@ -271,5 +279,67 @@ class VarDictND(VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, 
         self,
         paramdict: ParamDictND[tuple[Hashable, ...], ParamT],
     ) -> LinearExpr | ZeroExpr: ...
-    __matmul__ = dot
-    __rmatmul__ = dot
+    @overload
+    def __matmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[Elem5DT],
+        paramdict: ParamDictND[Elem5DU, ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __matmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __matmul__(
+        self,
+        paramdict: ParamDictND[tuple[Hashable, ...], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2]],
+        paramdict: ParamDictND[tuple[U1, U2], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3]],
+        paramdict: ParamDictND[tuple[U1, U2, U3], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[S1, S2, S3, S4]],
+        paramdict: ParamDictND[tuple[U1, U2, U3, U4], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[Elem5DT],
+        paramdict: ParamDictND[Elem5DU, ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(
+        self: VarDictND[tuple[Hashable, ...]],
+        paramdict: ParamDictND[HashableTupleT, ParamT],
+    ) -> LinearExpr | ZeroExpr: ...
+    @overload
+    def __rmatmul__(
+        self,
+        paramdict: ParamDictND[tuple[Hashable, ...], ParamT],
+    ) -> LinearExpr | ZeroExpr: ...

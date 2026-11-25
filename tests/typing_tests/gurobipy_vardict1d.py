@@ -59,6 +59,7 @@ assert_type(addVars(mdl, IndexSet1D([u1, u2]), vtype=GRB.INTEGER), VarDict1D[UUI
 
 # Positive checks: Mapping assignability
 v_str = addVars(mdl, IndexSet1D(['A', 'B']), vtype=GRB.CONTINUOUS)
+assert_type(v_str.to_indexset(), IndexSet1D[str])
 m_v: Mapping[str, Var] = v_str
 
 # Positive checks: Subset-compatible bounds & dot product / @

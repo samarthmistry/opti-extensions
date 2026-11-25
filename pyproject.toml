@@ -161,7 +161,8 @@ exclude = [
     "MinimalRepresentationPrinter", # protocol
 ]
 override_PR01 = [
-    "^Solve a DOcplex model ", # _model_funcs.solve
+    "^Solve a DOcplex model ",                      # _model_funcs.solve
+    "^Custom mappings to define .* variables with ", # non-instantiable VarDict classes
 ]
 override_PR02 = [
     "^Solve a DOcplex model ", # _model_funcs.solve

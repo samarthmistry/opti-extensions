@@ -102,7 +102,7 @@ def _paramdictNd_as_bound(
     ValueError
         ParamDict keys and indexset have tuple elements of different lengths.
     """
-    if (not bound) or (bound and bound._indexset._tuplelen == indexset._tuplelen):
+    if (not bound) or (bound and bound._tuplelen == indexset._tuplelen):
         return bound.get
     else:
         raise ValueError(f'{bound_type} keys and indexset have tuple elements of different lengths')
@@ -411,7 +411,7 @@ def add_variables(
         ):
             raise ValueError(
                 f'Did not get a lower bound for all variables; not allowed for {vt.short_name}'
-                'variable type'
+                ' variable type'
             )
 
     docpx_var_dict = model.var_dict(indexset, vt, lb, ub, name, key_format)

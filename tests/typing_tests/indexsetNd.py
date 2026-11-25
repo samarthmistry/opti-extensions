@@ -170,6 +170,30 @@ df_idx &= s_2d_typed
 df_idx -= s_2d_typed
 assert_type(df_idx, IndexSetND[tuple[Hashable, ...]])
 
+# Positive checks: Sequence coercion, copy, 5D __le__, and 6D+/unknown-arity widening ops
+assert_type(IndexSetND([[1, 2], [3, 4]]), IndexSetND[tuple[int, ...]])
+assert_type(s_2d_typed.copy(), IndexSetND[tuple[str, int]])
+assert_type(
+    s_5d <= (IndexSet1D(['A']), IndexSet1D([1]), IndexSet1D([2]), IndexSet1D([3]), IndexSet1D([4])),
+    bool,
+)
+s_6d = IndexSetND(_3d, _3d)
+assert_type(s_6d + s_6d, IndexSetND[tuple[Hashable, ...]])
+assert_type(s_6d | s_6d, IndexSetND[tuple[Hashable, ...]])
+assert_type(s_6d ^ s_6d, IndexSetND[tuple[Hashable, ...]])
+assert_type(s_6d.union(s_6d), IndexSetND[tuple[Hashable, ...]])
+assert_type(s_6d.symmetric_difference(s_6d), IndexSetND[tuple[Hashable, ...]])
+assert_type(s_2d_typed + df_idx, IndexSetND[tuple[Hashable, ...]])
+assert_type(df_idx + s_2d_typed, IndexSetND[tuple[Hashable, ...]])
+assert_type(s_2d_typed | df_idx, IndexSetND[tuple[Hashable, ...]])
+assert_type(df_idx | s_2d_typed, IndexSetND[tuple[Hashable, ...]])
+assert_type(s_2d_typed ^ df_idx, IndexSetND[tuple[Hashable, ...]])
+assert_type(df_idx ^ s_2d_typed, IndexSetND[tuple[Hashable, ...]])
+assert_type(s_2d_typed.union(df_idx), IndexSetND[tuple[Hashable, ...]])
+assert_type(df_idx.union(s_2d_typed), IndexSetND[tuple[Hashable, ...]])
+assert_type(s_2d_typed.symmetric_difference(df_idx), IndexSetND[tuple[Hashable, ...]])
+assert_type(df_idx.symmetric_difference(s_2d_typed), IndexSetND[tuple[Hashable, ...]])
+
 # Negative checks: Invalid squeeze calls (0-arg, full-tuple, and dynamic int on 2D-4D)
 s_2d_typed.squeeze()  # type: ignore[call-overload]
 s_2d_typed.squeeze(0, 1)  # type: ignore[call-overload]
@@ -211,6 +235,7 @@ s_2d_int.subset(1, 2, 3, 4, 5)  # type: ignore[call-overload]
 
 # Negative checks: Wrong arity on <=
 _ = s_2d_typed <= (IndexSet1D(['A']),)  # type: ignore[operator]
+_ = s_5d <= (IndexSet1D(['A']),)  # type: ignore[operator]
 
 # Negative checks: Heap-polluting += (checked last so s_2d_typed is not widened earlier)
 bad_nd: list[tuple[str, str]] = [('A', 'B')]

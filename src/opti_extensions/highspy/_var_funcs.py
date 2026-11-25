@@ -54,7 +54,7 @@ def _paramdictNd_as_attr(
     ValueError
         ParamDict keys and indexset have tuple elements of different lengths.
     """
-    if (not attr) or (attr and attr._indexset._tuplelen == indexset._tuplelen):
+    if (not attr) or (attr and attr._tuplelen == indexset._tuplelen):
         return attr
     else:
         raise ValueError(f'{attr_type} keys and indexset have tuple elements of different lengths')

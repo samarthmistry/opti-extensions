@@ -46,3 +46,10 @@ def test_addVars_paramdict_bound(mdl, indexset, paramdict, bound_type):
 
     mdl.update()
     assert repr(dict(one)) == repr(two)
+
+
+def test_addVars_default_empty_name_sets_value_name_none(mdl):
+    v1 = addVars(mdl, IndexSet1D(['A', 'B']))
+    assert v1.value_name is None
+    v2 = addVars(mdl, IndexSet1D(['C', 'D']), name='VAR')
+    assert v2.value_name == 'VAR'

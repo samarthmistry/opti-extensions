@@ -15,8 +15,8 @@ from highspy import HighsVarType
 from highspy.highs import highs_linear_expression, highs_var
 from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin, IndexSetT
-from .._index_sets import IndexSet1D, IndexSetND
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
 from .._param_dicts import ParamDict1D, ParamDictND
 from .._typing import (
     Elem1DT,
@@ -25,10 +25,16 @@ from .._typing import (
     ParamT,
     Ts,
 )
-from .._var_dict_base import VarDictBase, _validate_for_dot_1d, _validate_for_dot_Nd
+from .._var_dict_base import (
+    VarDictBase,
+    VarDictNDMixin,
+    _iter_dot_pairs,
+    _validate_for_dot_1d,
+    _validate_for_dot_Nd,
+)
 
 
-class VarDictCore(VarDictBase[ElemT, _highs.highs_var, IndexSetT]):
+class VarDictCore(VarDictBase[ElemT, _highs.highs_var]):
     """Base class for custom mappings to define highspy model variables.
 
     Provides runtime type checks to ensure variables are `highspy.highs_var` objects.
@@ -62,7 +68,7 @@ class VarDictCore(VarDictBase[ElemT, _highs.highs_var, IndexSetT]):
         highs_var_dict: Mapping[ElemT, highs_var],
         /,
         *,
-        indexset: IndexSetT,
+        indexset: IndexSetBase[ElemT],
         model: HighsModel,
         type: HighsVarType,
     ) -> None:
@@ -118,30 +124,14 @@ class VarDictCore(VarDictBase[ElemT, _highs.highs_var, IndexSetT]):
 
 
 @final
-class VarDict1D(
-    VarDictCore[Elem1DT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, _highs.highs_var]
-):  # numpydoc ignore=PR02
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, _highs.highs_var]):
     """Custom mappings to define highspy model variables with 1-dim scalar keys.
 
-    Parameters
-    ----------
-    highs_var_dict : dict or VarDict
-        Mapping of variable objects from highspy.
-    indexset : IndexSet1D
-        Keys of mapping encapsulated in IndexSet1D.
-    model : highspy.Highs
-        The highspy model associated with the variable objects.
-    type : highspy.HighsVarType
-        Variable type for new variable (`HighsVarType.kContinuous`, `HighsVarType.kInteger`,
-        `HighsVarType.kSemiContinuous`, or `HighsVarType.kSemiInteger`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDict1D`` is built through
+    :func:`opti_extensions.highspy.addVariables`.
     """
-
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSet1D
-    #     Index-set of keys.
 
     __slots__ = ('_key_name', '_value_name')
 
@@ -171,7 +161,7 @@ class VarDict1D(
         instance = object.__new__(cls)
         instance.key_name = indexset.name
         instance.value_name = value_name
-        VarDictCore[Elem1DT, IndexSet1D[Elem1DT]].__init__(
+        VarDictCore[Elem1DT].__init__(
             instance, highs_var_dict, indexset=indexset, model=model, type=type
         )
         return instance
@@ -264,11 +254,11 @@ class VarDict1D(
     def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> highs_linear_expression:
         """Sum the products of variables with corresponding coef from ParamDict1D, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDict1D.
+        Skips keys not found in the ParamDict1D (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          highspy.Highs.qsum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          highspy.Highs.qsum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -317,49 +307,39 @@ class VarDict1D(
         Compute dot product (three alternative ways):
 
         >>> node_select.dot(fixed_cost)
-        100.0_v0  200.0_v1  0.0_v2
+        100.0_v0  200.0_v1
 
         >>> fixed_cost @ node_select
-        100.0_v0  200.0_v1  0.0_v2
+        100.0_v0  200.0_v1
 
         >>> node_select @ fixed_cost
-        100.0_v0  200.0_v1  0.0_v2
+        100.0_v0  200.0_v1
         """
         _validate_for_dot_1d(paramdict)
-        return self.Highs.qsum(paramdict.get(k, 0) * v for k, v in self.items())
+        return self.Highs.qsum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
 
 @final
-class VarDictND(
-    VarDictCore[ElemNDT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, _highs.highs_var]
-):  # numpydoc ignore=PR02
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, _highs.highs_var]):
     """Custom mappings to define highspy model variables with N-dim tuple keys.
 
-    Parameters
-    ----------
-    highs_var_dict : dict or VarDict
-        Mapping of variable objects from highspy.
-    indexset : IndexSetND
-        Keys of dictionary encapsulated in IndexSetND.
-    model : highspy.Highs
-        The highspy model associated with the variable objects.
-    type : highspy.HighsVarType
-        Variable type for new variable (`HighsVarType.kContinuous`, `HighsVarType.kInteger`,
-        `HighsVarType.kSemiContinuous`, or `HighsVarType.kSemiInteger`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDictND`` is built through
+    :func:`opti_extensions.highspy.addVariables`.
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSetND
-    #     Index-set of keys.
-
-    __slots__ = ('_key_names', '_value_name')
+    __slots__ = ('_key_names', '_value_name', '_tuplelen', '_index_groups', '_value_groups')
 
     @deprecated(
         'This class is not meant to be instantiated; VarDictND is built through the '
@@ -387,7 +367,10 @@ class VarDictND(
         instance = object.__new__(cls)
         instance.key_names = indexset.names
         instance.value_name = value_name
-        VarDictCore[ElemNDT, IndexSetND[ElemNDT]].__init__(
+        instance._tuplelen = indexset._tuplelen
+        instance._index_groups = {}
+        instance._value_groups = {}
+        VarDictCore[ElemNDT].__init__(
             instance, highs_var_dict, indexset=indexset, model=model, type=type
         )
         return instance
@@ -436,7 +419,7 @@ class VarDictND(
         >>> arc_flow.lookup('X', 'Y')
         0
         """
-        return DictNDMixin[tuple[Unpack[Ts]], _highs.highs_var].lookup(self, *key)
+        return VarDictNDMixin[tuple[Unpack[Ts]], _highs.highs_var].lookup(self, *key)
 
     def sum(self, *pattern: Hashable) -> highs_linear_expression:
         """Sum all variables, or a subset based on wildcard pattern, in an expression.
@@ -495,7 +478,7 @@ class VarDictND(
         <BLANKLINE>
         """
         if pattern:
-            return self.Highs.qsum(self._subset_values(*pattern))
+            return self.Highs.qsum(self._get_matched_values(*pattern))
 
         res: highs_linear_expression = self.Highs.qsum(self.values())
         return res
@@ -526,11 +509,11 @@ class VarDictND(
     def dot(self, paramdict: ParamDictND[Any, ParamT]) -> highs_linear_expression:
         """Sum the products of variables with corresponding coef from ParamDictND, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDictND.
+        Skips keys not found in the ParamDictND (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          highspy.Highs.qsum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          highspy.Highs.qsum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -582,17 +565,23 @@ class VarDictND(
         Compute dot product (three alternative ways):
 
         >>> arc_flow.dot(cost)
-        10.0_v0  20.0_v1  0.0_v2
+        10.0_v0  20.0_v1
 
         >>> cost @ arc_flow
-        10.0_v0  20.0_v1  0.0_v2
+        10.0_v0  20.0_v1
 
         >>> arc_flow @ cost
-        10.0_v0  20.0_v1  0.0_v2
+        10.0_v0  20.0_v1
         """
-        _validate_for_dot_Nd(self._indexset, paramdict)
-        return self.Highs.qsum(paramdict.get(k, 0) * v for k, v in self.items())
+        _validate_for_dot_Nd(self._tuplelen, paramdict)
+        return self.Highs.qsum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDictND[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDictND[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)

@@ -235,5 +235,71 @@ def test_paramdict_isinstance_mapping(request, _input):
 
     assert not isinstance(input, dict)
     assert isinstance(input, abc.Mapping)
-    assert not isinstance(input, abc.MutableMapping)
+    assert isinstance(input, abc.MutableMapping)
+    assert not hasattr(input, '__dict__')
     assert list(input) == list(input.keys())
+
+
+def test_paramdict_equality_data_model_and_to_indexset():
+    p1 = ParamDict1D({'A': 1, 'B': 2}, key_name='K', value_name='V')
+    pnd = ParamDictND({('A', 'B'): 1}, key_names=['K1', 'K2'], value_name='V')
+
+    assert ParamDict1D() != ParamDictND()
+    assert p1 == {'A': 1, 'B': 2}
+    assert p1 == MappingProxyType({'A': 1, 'B': 2})
+    assert p1 != None  # noqa: E711
+    assert p1 != pnd
+    assert p1 != [('A', 1), ('B', 2)]
+
+    s1 = p1.to_indexset()
+    assert s1.name == 'K'
+    assert list(s1) == ['A', 'B']
+    s1.append('C')
+    assert 'C' not in p1
+
+    snd = pnd.to_indexset()
+    assert snd.names == ['K1', 'K2']
+    assert list(snd) == [('A', 'B')]
+    assert ParamDictND().to_indexset()._tuplelen is None
+
+
+def test_paramdict_copy_deepcopy_pickle_and_keynames_isolation():
+    import copy
+    import pickle
+
+    p1 = ParamDict1D({'A': 1}, key_name='K', value_name='V')
+    for cloned in (p1.copy(), copy.copy(p1), copy.deepcopy(p1), pickle.loads(pickle.dumps(p1))):
+        assert cloned == p1
+        assert cloned is not p1
+        assert cloned.key_name == 'K'
+        assert cloned.value_name == 'V'
+        cloned['B'] = 2
+        assert 'B' not in p1
+
+    pnd = ParamDictND({('A', 1): 10, ('B', 2): 20}, key_names=['K1', 'K2'], value_name='V')
+    _ = pnd.subset_values('A', '*')
+    assert pnd._index_groups
+
+    kn = pnd.key_names
+    assert kn is not None
+    kn.append('EXTRA')
+    assert pnd.key_names == ['K1', 'K2']
+
+    for cloned_nd in (pnd.copy(), copy.copy(pnd), copy.deepcopy(pnd)):
+        assert cloned_nd == pnd
+        assert cloned_nd is not pnd
+        assert cloned_nd.key_names == ['K1', 'K2']
+        assert cloned_nd.value_name == 'V'
+        assert cloned_nd._tuplelen == 2
+        cloned_nd[('C', 3)] = 30
+        assert ('C', 3) not in pnd
+
+    unpickled = pickle.loads(pickle.dumps(pnd))
+    assert unpickled == pnd
+    assert unpickled.key_names == ['K1', 'K2']
+    assert unpickled.value_name == 'V'
+    assert unpickled._index_groups == {}
+    assert unpickled._tuplelen == 2
+    assert unpickled.subset_values('A', '*') == [10]
+
+    assert pickle.loads(pickle.dumps(ParamDictND()))._tuplelen is None

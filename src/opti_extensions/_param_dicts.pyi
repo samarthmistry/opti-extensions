@@ -2,24 +2,37 @@
 # This file is part of the `opti-extensions` package, which is released under
 # the Apache Licence, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 
-from collections.abc import Collection, Hashable, Mapping
-from typing import Any, Literal, overload
+from collections.abc import (
+    Collection,
+    Hashable,
+    Iterable,
+    Mapping,
+    MutableMapping,
+)
+from typing import Any, Literal, Protocol, TypeVar, overload
 
 import pandas as pd
-from typing_extensions import Never, Unpack, deprecated
+from typing_extensions import Never, Self, Unpack, deprecated
 
-from ._dict_mixins import Dict1DMixin, DictBaseMixin, DictNDMixin, IndexSetT
-from ._index_sets import IndexSet1D, IndexSetND
+from ._dict_mixins import Dict1DMixin, DictBaseMixin, DictNDMixin
 from ._typing import (
     S1,
     S2,
     S3,
     S4,
+    S5,
+    U1,
+    U2,
+    U3,
+    U4,
+    U5,
     DefaultT,
     Elem1DT,
+    Elem1DU,
     Elem2PlusT,
     Elem5DT,
     ElemNDT,
+    ElemNDU,
     ElemT,
     HashableTupleT,
     ParamT,
@@ -28,26 +41,59 @@ from ._typing import (
     Ts,
 )
 
-class ParamDictBase(DictBaseMixin[ElemT, ParamT, IndexSetT]):
+_KT_co = TypeVar('_KT_co', covariant=True)
+_VT_co = TypeVar('_VT_co', covariant=True)
+_ParamU = TypeVar('_ParamU', bound=int | float)
+_Elem6DT = TypeVar(
+    '_Elem6DT',
+    bound=tuple[
+        Hashable, Hashable, Hashable, Hashable, Hashable, Hashable, Unpack[tuple[Hashable, ...]]
+    ],
+)
+_Elem6DU = TypeVar(
+    '_Elem6DU',
+    bound=tuple[
+        Hashable, Hashable, Hashable, Hashable, Hashable, Hashable, Unpack[tuple[Hashable, ...]]
+    ],
+)
+
+class _SupportsKeysAndGetItem(Protocol[_KT_co, _VT_co]):  # numpydoc ignore=GL08
+    def keys(self) -> Iterable[_KT_co]: ...  # numpydoc ignore=GL08
+    def __getitem__(self, key: Any, /) -> _VT_co: ...  # numpydoc ignore=GL08
+
+class ParamDictBase(DictBaseMixin[ElemT, ParamT], MutableMapping[ElemT, ParamT]):
     _data: dict[ElemT, ParamT]
-    _indexset: IndexSetT
-    def __init__(self, mapping: Mapping[ElemT, ParamT], /, *, indexset: IndexSetT) -> None: ...
+    def __init__(self, mapping: Mapping[ElemT, ParamT], /) -> None: ...
     @staticmethod
-    def _is_valid_value_type(value: ParamT) -> bool: ...
+    def _is_valid_value_type(value: Any) -> bool: ...
+    def _validate_keys(self, keys: Collection[Any]) -> None: ...
+    def _on_keys_changed(self) -> None: ...
+    def _check_compatible_mapping(self, other: object) -> None: ...
     def __setitem__(self, key: ElemT, value: ParamT, /) -> None: ...
     def __delitem__(self, key: ElemT, /) -> None: ...
     def clear(self) -> None: ...
     @overload
     def pop(self, key: ElemT, /) -> ParamT: ...
     @overload
+    def pop(self, key: ElemT, default: ParamT, /) -> ParamT: ...
+    @overload
     def pop(self, key: ElemT, default: DefaultT, /) -> ParamT | DefaultT: ...
     def popitem(self) -> tuple[ElemT, ParamT]: ...
     def setdefault(self, key: ElemT, default: ParamT, /) -> ParamT: ...
+    @overload
+    def update(self, other: _SupportsKeysAndGetItem[ElemT, ParamT], /) -> None: ...
+    @overload
+    def update(self, other: Iterable[tuple[ElemT, ParamT]], /) -> None: ...
+    @overload
+    def update(
+        self: ParamDictBase[str, ParamT],
+        other: _SupportsKeysAndGetItem[str, ParamT] | Iterable[tuple[str, ParamT]] = (),
+        /,
+        **kwargs: ParamT,
+    ) -> None: ...
     def _ensure_nonempty(self, stat_name: str) -> None: ...
 
-class ParamDict1D(
-    ParamDictBase[Elem1DT, ParamT, IndexSet1D[Elem1DT]], Dict1DMixin[Elem1DT, ParamT]
-):
+class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
     @overload
     def __init__(
         self,
@@ -66,6 +112,32 @@ class ParamDict1D(
         key_name: str | None = None,
         value_name: str | None = None,
     ) -> None: ...
+    def _validate_keys(self, keys: Collection[Any]) -> None: ...
+    @staticmethod
+    def _from_validated(
+        data: dict[Elem1DU, ParamValT],
+        *,
+        key_name: str | None = None,
+        value_name: str | None = None,
+    ) -> ParamDict1D[Elem1DU, ParamValT]: ...
+    def copy(self) -> ParamDict1D[Elem1DT, ParamT]: ...
+    def __copy__(self) -> ParamDict1D[Elem1DT, ParamT]: ...
+    @overload
+    @deprecated('ParamDict1D cannot be merged with ParamDictND.', category=None)
+    def __or__(self, other: ParamDictND[ElemNDU, _ParamU]) -> Never: ...
+    @overload
+    def __or__(self, other: Mapping[Elem1DT, ParamT]) -> ParamDict1D[Elem1DT, ParamT]: ...
+    @overload
+    def __or__(
+        self, other: Mapping[Elem1DU, _ParamU]
+    ) -> ParamDict1D[Elem1DT | Elem1DU, ParamT | _ParamU]: ...
+    @overload
+    def __ror__(self, other: Mapping[Elem1DT, ParamT]) -> ParamDict1D[Elem1DT, ParamT]: ...
+    @overload
+    def __ror__(
+        self, other: Mapping[Elem1DU, _ParamU]
+    ) -> ParamDict1D[Elem1DT | Elem1DU, ParamT | _ParamU]: ...
+    def __ior__(self, other: Mapping[Elem1DT, ParamT]) -> Self: ...  # type: ignore[misc]
     def lookup(self, key: Elem1DT) -> ParamT | Literal[0]: ...
     @classmethod
     def from_series(
@@ -93,9 +165,7 @@ class ParamDict1D(
     def median_high(self) -> ParamT: ...
     def median_low(self) -> ParamT: ...
 
-class ParamDictND(
-    ParamDictBase[ElemNDT, ParamT, IndexSetND[ElemNDT]], DictNDMixin[ElemNDT, ParamT]
-):
+class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
     @overload
     def __init__(
         self,
@@ -149,6 +219,106 @@ class ParamDictND(
         key_names: SequenceNotStr[str] | None = None,
         value_name: str | None = None,
     ) -> None: ...
+    def _validate_keys(self, keys: Collection[Any]) -> None: ...
+    def _on_keys_changed(self) -> None: ...
+    @staticmethod
+    def _from_validated(
+        data: dict[ElemNDU, ParamValT],
+        *,
+        key_names: SequenceNotStr[str] | None = None,
+        value_name: str | None = None,
+        tuplelen: int | None = None,
+    ) -> ParamDictND[ElemNDU, ParamValT]: ...
+    def copy(self) -> ParamDictND[ElemNDT, ParamT]: ...
+    def __copy__(self) -> ParamDictND[ElemNDT, ParamT]: ...
+    def __getstate__(
+        self,
+    ) -> tuple[dict[ElemNDT, ParamT], list[str] | None, str | None, int | None]: ...
+    def __setstate__(
+        self, state: tuple[dict[ElemNDT, ParamT], list[str] | None, str | None, int | None]
+    ) -> None: ...
+    @overload
+    @deprecated('ParamDictND cannot be merged with ParamDict1D.', category=None)
+    def __or__(self, other: ParamDict1D[Elem1DU, _ParamU]) -> Never: ...
+    @overload
+    def __or__(  # pyright: ignore[reportOverlappingOverload]
+        self, other: Mapping[ElemNDT, ParamT]
+    ) -> ParamDictND[ElemNDT, ParamT]: ...
+    @overload
+    def __or__(
+        self: ParamDictND[tuple[S1, S2], ParamT],
+        other: Mapping[tuple[U1, U2], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2], ParamT | _ParamU]: ...
+    @overload
+    def __or__(
+        self: ParamDictND[tuple[S1, S2, S3], ParamT],
+        other: Mapping[tuple[U1, U2, U3], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2, S3 | U3], ParamT | _ParamU]: ...
+    @overload
+    def __or__(
+        self: ParamDictND[tuple[S1, S2, S3, S4], ParamT],
+        other: Mapping[tuple[U1, U2, U3, U4], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4], ParamT | _ParamU]: ...
+    @overload
+    def __or__(
+        self: ParamDictND[tuple[S1, S2, S3, S4, S5], ParamT],
+        other: Mapping[tuple[U1, U2, U3, U4, U5], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4, S5 | U5], ParamT | _ParamU]: ...
+    @overload
+    def __or__(
+        self: ParamDictND[_Elem6DT, ParamT],
+        other: Mapping[_Elem6DU, _ParamU],
+    ) -> ParamDictND[tuple[Hashable, ...], ParamT | _ParamU]: ...
+    @overload
+    def __or__(
+        self: ParamDictND[tuple[Hashable, ...], ParamT],
+        other: Mapping[HashableTupleT, _ParamU],
+    ) -> ParamDictND[tuple[Hashable, ...], ParamT | _ParamU]: ...
+    @overload
+    def __or__(
+        self,
+        other: ParamDictND[tuple[Hashable, ...], _ParamU],
+    ) -> ParamDictND[tuple[Hashable, ...], ParamT | _ParamU]: ...
+    @overload
+    def __ror__(  # pyright: ignore[reportOverlappingOverload]
+        self, other: Mapping[ElemNDT, ParamT]
+    ) -> ParamDictND[ElemNDT, ParamT]: ...
+    @overload
+    def __ror__(
+        self: ParamDictND[tuple[S1, S2], ParamT],
+        other: Mapping[tuple[U1, U2], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2], ParamT | _ParamU]: ...
+    @overload
+    def __ror__(
+        self: ParamDictND[tuple[S1, S2, S3], ParamT],
+        other: Mapping[tuple[U1, U2, U3], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2, S3 | U3], ParamT | _ParamU]: ...
+    @overload
+    def __ror__(
+        self: ParamDictND[tuple[S1, S2, S3, S4], ParamT],
+        other: Mapping[tuple[U1, U2, U3, U4], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4], ParamT | _ParamU]: ...
+    @overload
+    def __ror__(
+        self: ParamDictND[tuple[S1, S2, S3, S4, S5], ParamT],
+        other: Mapping[tuple[U1, U2, U3, U4, U5], _ParamU],
+    ) -> ParamDictND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4, S5 | U5], ParamT | _ParamU]: ...
+    @overload
+    def __ror__(
+        self: ParamDictND[_Elem6DT, ParamT],
+        other: Mapping[_Elem6DU, _ParamU],
+    ) -> ParamDictND[tuple[Hashable, ...], ParamT | _ParamU]: ...
+    @overload
+    def __ror__(
+        self: ParamDictND[tuple[Hashable, ...], ParamT],
+        other: Mapping[HashableTupleT, _ParamU],
+    ) -> ParamDictND[tuple[Hashable, ...], ParamT | _ParamU]: ...
+    @overload
+    def __ror__(
+        self,
+        other: ParamDictND[tuple[Hashable, ...], _ParamU],
+    ) -> ParamDictND[tuple[Hashable, ...], ParamT | _ParamU]: ...
+    def __ior__(self, other: Mapping[ElemNDT, ParamT]) -> Self: ...  # type: ignore[misc]
     def lookup(
         self: ParamDictND[tuple[Unpack[Ts]], ParamT], *key: Unpack[Ts]
     ) -> ParamT | Literal[0]: ...
@@ -230,7 +400,9 @@ class ParamDictND(
         key_names: SequenceNotStr[str] | None = None,
         value_name: str | None = None,
     ) -> ParamDictND[tuple[Hashable, ...], int | float]: ...
-    def _stat_values(self, stat_name: str, *pattern: Any) -> Collection[ParamT]: ...
+    def _stat_values(
+        self, stat_name: str, *pattern: Any, allow_empty_subset: bool = False
+    ) -> Collection[ParamT]: ...
     @overload
     def sum(self) -> ParamT: ...
     @overload
@@ -315,7 +487,7 @@ class ParamDictND(
         self: ParamDictND[tuple[S1, S2], ParamT],
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def min(
@@ -331,7 +503,7 @@ class ParamDictND(
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def min(
@@ -349,7 +521,7 @@ class ParamDictND(
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
         __d4: S4 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # 5D+ fallback
     @overload
     def min(
@@ -360,7 +532,7 @@ class ParamDictND(
         __d4: Hashable,
         __d5: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # Unknown-arity fallback
     @overload
     def min(
@@ -368,7 +540,7 @@ class ParamDictND(
         __d1: Hashable,
         __d2: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     def max(self) -> ParamT: ...
     @overload
@@ -384,7 +556,7 @@ class ParamDictND(
         self: ParamDictND[tuple[S1, S2], ParamT],
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def max(
@@ -400,7 +572,7 @@ class ParamDictND(
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def max(
@@ -418,7 +590,7 @@ class ParamDictND(
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
         __d4: S4 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # 5D+ fallback
     @overload
     def max(
@@ -429,7 +601,7 @@ class ParamDictND(
         __d4: Hashable,
         __d5: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # Unknown-arity fallback
     @overload
     def max(
@@ -437,7 +609,7 @@ class ParamDictND(
         __d1: Hashable,
         __d2: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     def mean(self) -> int | float: ...
     @overload
@@ -591,7 +763,7 @@ class ParamDictND(
         self: ParamDictND[tuple[S1, S2], ParamT],
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def median_high(
@@ -607,7 +779,7 @@ class ParamDictND(
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def median_high(
@@ -625,7 +797,7 @@ class ParamDictND(
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
         __d4: S4 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # 5D+ fallback
     @overload
     def median_high(
@@ -636,7 +808,7 @@ class ParamDictND(
         __d4: Hashable,
         __d5: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # Unknown-arity fallback
     @overload
     def median_high(
@@ -644,7 +816,7 @@ class ParamDictND(
         __d1: Hashable,
         __d2: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     def median_low(self) -> ParamT: ...
     @overload
@@ -660,7 +832,7 @@ class ParamDictND(
         self: ParamDictND[tuple[S1, S2], ParamT],
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def median_low(
@@ -676,7 +848,7 @@ class ParamDictND(
         __d1: S1 | Literal['*'],
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
     def median_low(
@@ -694,7 +866,7 @@ class ParamDictND(
         __d2: S2 | Literal['*'],
         __d3: S3 | Literal['*'],
         __d4: S4 | Literal['*'],
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # 5D+ fallback
     @overload
     def median_low(
@@ -705,7 +877,7 @@ class ParamDictND(
         __d4: Hashable,
         __d5: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...
     # Unknown-arity fallback
     @overload
     def median_low(
@@ -713,4 +885,4 @@ class ParamDictND(
         __d1: Hashable,
         __d2: Hashable,
         *pattern: Hashable,
-    ) -> ParamT | Literal[0]: ...
+    ) -> ParamT: ...

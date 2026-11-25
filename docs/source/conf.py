@@ -124,6 +124,7 @@ numpydoc_validation_exclude = {
 numpydoc_validation_overrides = {
     'PR01': [
         '^Solve a DOcplex model ',  # _model_funcs.solve
+        '^Custom mappings to define .* variables with ',  # non-instantiable VarDict classes
     ],
     'PR02': [
         '^Solve a DOcplex model ',  # _model_funcs.solve

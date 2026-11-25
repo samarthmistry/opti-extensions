@@ -17,37 +17,15 @@ if TYPE_CHECKING:
     from pandas import DataFrame, Index, MultiIndex, Series
 
 
-def _check_empty(pd_obj: Series[Any] | DataFrame | Index[Any]) -> None:
-    """Raise a ValueError if a pandas object is empty.
-
-    Parameters
-    ----------
-    pd_obj : Series or DataFrame or Index
-
-    Raises
-    ------
-    ValueError
-        If the pandas object is empty.
-    """
-    if pd_obj.empty:
-        raise ValueError(f'{pd_obj.__class__.__name__} is empty')
-
-
 class DataFrameAccessor:
     """Accessor to cast pandas DataFrame into IndexSet1D/IndexSetND and ParamDict1D/ParamDictND.
 
     Parameters
     ----------
     df : DataFrame
-
-    Raises
-    ------
-    ValueError
-        If the DataFrame is empty.
     """
 
     def __init__(self, df: DataFrame) -> None:
-        _check_empty(df)
         self._df = df
 
     def to_indexset(self) -> IndexSet1D[Hashable] | IndexSetND[tuple[Hashable, ...]]:
@@ -68,7 +46,7 @@ class DataFrameAccessor:
         Raises
         ------
         ValueError
-            If the DataFrame is empty.
+            If the DataFrame has no columns.
         TypeError
             If the DataFrame has non-scalar value(s) (any iterable except string).
         ValueError
@@ -127,11 +105,12 @@ class DataFrameAccessor:
          ('desk', 0),
          ('desk', 1)]
         """
+        if self._df.columns.size == 0:
+            raise ValueError('DataFrame has no columns')
         if self._df.columns.size > 1:  # multi-column df
             return IndexSetND.from_dataframe(self._df)
 
-        else:  # single-column df
-            return IndexSet1D.from_series(self._df.iloc[:, 0])
+        return IndexSet1D.from_series(self._df.iloc[:, 0])
 
     def to_paramdict(
         self,
@@ -156,9 +135,7 @@ class DataFrameAccessor:
         Raises
         ------
         ValueError
-            If the DataFrame is empty.
-        ValueError
-            If the DataFrame has multiple columns.
+            If the DataFrame has no columns or multiple columns.
         ValueError
             If the DataFrame has duplicate index label(s).
         TypeError
@@ -224,15 +201,15 @@ class DataFrameAccessor:
          ('Seattle', 'Tokyo'): 7695,
          ('Tokyo', 'Delhi'): 5830}
         """
+        if self._df.columns.size == 0:
+            raise ValueError('DataFrame has no columns')
         if self._df.columns.size == 1:  # single-column df
             if self._df.index.nlevels > 1:  # multi-level index
                 return ParamDictND.from_series(self._df.iloc[:, 0])
 
-            else:  # single-level index
-                return ParamDict1D.from_series(self._df.iloc[:, 0])
+            return ParamDict1D.from_series(self._df.iloc[:, 0])
 
-        else:  # multi-column df
-            raise ValueError('`to_paramdict` does not support multi-column DataFrame')
+        raise ValueError('`to_paramdict` does not support multi-column DataFrame')
 
 
 class SeriesAccessor(Generic[SeriesValT]):
@@ -241,15 +218,9 @@ class SeriesAccessor(Generic[SeriesValT]):
     Parameters
     ----------
     series : Series
-
-    Raises
-    ------
-    ValueError
-        If the Series is empty.
     """
 
     def __init__(self, series: Series[SeriesValT]) -> None:
-        _check_empty(series)
         self._series = series
 
     def to_indexset(self) -> IndexSet1D[SeriesValT]:
@@ -266,8 +237,6 @@ class SeriesAccessor(Generic[SeriesValT]):
 
         Raises
         ------
-        ValueError
-            If the Series is empty.
         TypeError
             If the Series has non-scalar value(s) (any iterable except string).
         ValueError
@@ -320,8 +289,6 @@ class SeriesAccessor(Generic[SeriesValT]):
 
         Raises
         ------
-        ValueError
-            If the Series is empty.
         ValueError
             If the Series has duplicate index label(s).
         TypeError
@@ -400,11 +367,6 @@ class IndexAccessor(Generic[IdxElemT]):
     Parameters
     ----------
     idx : Index
-
-    Raises
-    ------
-    ValueError
-        If the Index is empty.
     """
 
     @overload
@@ -418,7 +380,6 @@ class IndexAccessor(Generic[IdxElemT]):
     ) -> None: ...  # numpydoc ignore=GL08
 
     def __init__(self, idx: Index[Any]) -> None:
-        _check_empty(idx)
         self._idx = idx
 
     @overload
@@ -447,8 +408,6 @@ class IndexAccessor(Generic[IdxElemT]):
 
         Raises
         ------
-        ValueError
-            If the Index is empty.
         TypeError
             If the Index has non-scalar value(s) (any iterable except string).
         ValueError

@@ -69,6 +69,7 @@ assert_type(add_variables(mdl, IndexSet1D([u1, u2]), 'I'), VarDict1D[UUID])
 
 # Positive checks: Mapping assignability
 v_str = add_variables(mdl, IndexSet1D(['A', 'B']), 'C')
+assert_type(v_str.to_indexset(), IndexSet1D[str])
 m_v: Mapping[str, Var] = v_str
 
 # Positive checks: Subset-compatible bounds & dot product / @

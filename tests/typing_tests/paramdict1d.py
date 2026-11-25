@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pandas as pd
 from typing_extensions import assert_type
 
-from opti_extensions import ParamDict1D
+from opti_extensions import IndexSet1D, ParamDict1D, ParamDictND
 
 
 class Color(Enum):
@@ -109,12 +109,20 @@ assert_type(p_f.sum(), float)
 assert_type(p_f.min(), float)
 assert_type(p_f.max(), float)
 
-# Negative checks: Composition blocks dict / MutableMapping assignment & unsupported dict methods
+# Positive checks: MutableMapping assignability, copy, to_indexset, update & merge (| / |=)
+mut_m_p: MutableMapping[str, int] = p_num
+assert_type(p_num.copy(), ParamDict1D[str, int])
+assert_type(p_num.to_indexset(), IndexSet1D[str])
+p_num.update({'A': 2})
+assert_type(p_num | {'A': 2}, ParamDict1D[str, int])
+assert_type({'A': 2} | p_num, ParamDict1D[str, int])
+assert_type(p_num | ParamDict1D({'B': 3.5}), ParamDict1D[str, int | float])
+p_num |= {'A': 2}
+
+# Negative checks: Composition blocks dict assignment, fromkeys & 1D-vs-ND merge
 d_bad: dict[str, int] = p_num  # type: ignore[assignment]
-mut_m_p: MutableMapping[str, int] = p_num  # type: ignore[assignment]
-p_num.copy()  # type: ignore[attr-defined]
-p_num.update({'A': 2})  # type: ignore[attr-defined]
 ParamDict1D.fromkeys(['A', 'B'])  # type: ignore[attr-defined]
-_ = p_num | {'A': 2}  # type: ignore[operator]
-_ = {'A': 2} | p_num  # type: ignore[operator]
-p_num |= {'A': 2}  # type: ignore[operator]
+_flag: bool = True
+if _flag:
+    _ = p_num | ParamDictND({('A', 1): 2})  # type: ignore[deprecated]
+p_num |= ParamDictND({('A', 1): 2})  # type: ignore[arg-type]

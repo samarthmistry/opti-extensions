@@ -56,6 +56,7 @@ Mapping operations
 
    VarDict1D.get
    VarDict1D.lookup
+   VarDict1D.to_indexset
 
 Views
 -----
@@ -104,6 +105,7 @@ Mapping operations
 
    VarDictND.get
    VarDictND.lookup
+   VarDictND.to_indexset
 
 Efficient subset selection
 --------------------------

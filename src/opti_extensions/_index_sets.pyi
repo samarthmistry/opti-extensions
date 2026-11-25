@@ -11,7 +11,7 @@ from collections.abc import (
     MutableSequence,
     Sequence,
 )
-from typing import Any, Literal, NoReturn, SupportsIndex, TypeAlias, overload
+from typing import Any, Literal, SupportsIndex, TypeAlias, TypeVar, overload
 
 import pandas as pd
 from typing_extensions import Never, Self, Unpack, deprecated, override
@@ -33,6 +33,7 @@ from ._typing import (
     Elem5DT,
     Elem5DU,
     ElemNDT,
+    ElemNDU,
     ElemT,
     HashableTupleT,
     MinimalRepresentationPrinter,
@@ -51,6 +52,18 @@ _Tuple4Plus: TypeAlias = tuple[Hashable, Hashable, Hashable, Hashable, Unpack[tu
 _Tuple5Plus: TypeAlias = tuple[
     Hashable, Hashable, Hashable, Hashable, Hashable, Unpack[tuple[Hashable, ...]]
 ]
+_Elem6DT = TypeVar(
+    '_Elem6DT',
+    bound=tuple[
+        Hashable, Hashable, Hashable, Hashable, Hashable, Hashable, Unpack[tuple[Hashable, ...]]
+    ],
+)
+_Elem6DU = TypeVar(
+    '_Elem6DU',
+    bound=tuple[
+        Hashable, Hashable, Hashable, Hashable, Hashable, Hashable, Unpack[tuple[Hashable, ...]]
+    ],
+)
 
 class IndexSetBase(MutableSequence[ElemT]):
     _list: list[ElemT]
@@ -66,10 +79,6 @@ class IndexSetBase(MutableSequence[ElemT]):
     def _symmetric_difference_list(self, other: Iterable[Any]) -> list[Any]: ...
     def _validate_elements(self, elems: list[ElemT]) -> bool: ...
     def _remove_elements(self, elems: list[ElemT]) -> None: ...
-    def _raise_op_not_supported_err(self, op_name: str) -> NoReturn: ...
-    def _compare_set(
-        self, other: object, op_name: str, cmp: Callable[[set[ElemT], set[Any]], bool]
-    ) -> bool: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __ne__(self, other: object, /) -> bool: ...
     def _concat_list(self, other: Iterable[Any]) -> list[Any]: ...
@@ -164,6 +173,14 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         *,
         name: str | None = None,
     ) -> IndexSet1D[Any]: ...
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        *,
+        column: str,
+        name: str | None = None,
+    ) -> IndexSet1D[Any]: ...
     @overload
     @classmethod
     def from_index(
@@ -180,6 +197,15 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         *,
         name: str | None = None,
     ) -> IndexSet1D[Any]: ...
+    @staticmethod
+    def _from_validated(
+        elems: list[Elem1DU],
+        elem_set: set[Elem1DU],
+        *,
+        name: str | None = None,
+    ) -> IndexSet1D[Elem1DU]: ...
+    def copy(self) -> IndexSet1D[Elem1DT]: ...
+    def __copy__(self) -> IndexSet1D[Elem1DT]: ...
     @staticmethod
     def _check_allscalars(elems: list[Any]) -> None: ...
     @override
@@ -225,7 +251,7 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
 class IndexSetND(IndexSetBase[ElemNDT]):
     _names: list[str] | None
     _index_groups: dict[tuple[int, ...], IndexGroup[ElemNDT]]
-    _tuplelen: int
+    _tuplelen: int | None
     @overload
     def __init__(self, /, *, names: SequenceNotStr[str] | None = None) -> None: ...
     @overload
@@ -270,8 +296,8 @@ class IndexSetND(IndexSetBase[ElemNDT]):
     ) -> None: ...
     @overload
     def __init__(
-        self: IndexSetND[tuple[Hashable, ...]],
-        iterable: Iterable[SequenceNotStr[Hashable]],
+        self: IndexSetND[tuple[S1, ...]],
+        iterable: Iterable[SequenceNotStr[S1]],
         /,
         *,
         names: SequenceNotStr[str] | None = None,
@@ -1127,6 +1153,21 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         *,
         names: SequenceNotStr[str] | None = None,
     ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @staticmethod
+    def _from_validated(
+        elems: list[ElemNDU],
+        elem_set: set[ElemNDU],
+        *,
+        names: SequenceNotStr[str] | None = None,
+        tuplelen: int | None = None,
+    ) -> IndexSetND[ElemNDU]: ...
+    def copy(self) -> IndexSetND[ElemNDT]: ...
+    def __copy__(self) -> IndexSetND[ElemNDT]: ...
+    def __getstate__(self) -> tuple[list[ElemNDT], set[ElemNDT], list[str] | None, int | None]: ...
+    def __setstate__(
+        self, state: tuple[list[ElemNDT], set[ElemNDT], list[str] | None, int | None]
+    ) -> None: ...
+    def _check_compatible_nd(self, other: IndexSetND[Any]) -> None: ...
     @overload
     def __lt__(self, other: IndexSetND[ElemNDT], /) -> bool: ...
     @overload
@@ -1174,8 +1215,17 @@ class IndexSetND(IndexSetBase[ElemNDT]):
     ) -> bool: ...
     @overload
     def __le__(
-        self: IndexSetND[Elem5DT],
-        other: IndexSetND[Elem5DU] | tuple[IndexSet1D[Any], ...],
+        self: IndexSetND[tuple[S1, S2, S3, S4, S5]],
+        other: (
+            IndexSetND[tuple[U1, U2, U3, U4, U5]]
+            | tuple[IndexSet1D[U1], IndexSet1D[U2], IndexSet1D[U3], IndexSet1D[U4], IndexSet1D[U5]]
+        ),
+        /,
+    ) -> bool: ...
+    @overload
+    def __le__(
+        self: IndexSetND[_Elem6DT],
+        other: IndexSetND[_Elem6DU] | tuple[IndexSet1D[Any], ...],
         /,
     ) -> bool: ...
     @overload
@@ -1260,7 +1310,9 @@ class IndexSetND(IndexSetBase[ElemNDT]):
     @override
     def reverse(self) -> None: ...
     @overload
-    def __add__(self, other: Iterable[ElemNDT], /) -> IndexSetND[ElemNDT]: ...
+    def __add__(  # pyright: ignore[reportOverlappingOverload]
+        self, other: Iterable[ElemNDT], /
+    ) -> IndexSetND[ElemNDT]: ...
     @overload
     def __add__(
         self: IndexSetND[tuple[S1, S2]], other: Iterable[tuple[U1, U2]], /
@@ -1279,9 +1331,29 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         other: Iterable[tuple[U1, U2, U3, U4, U5]],
         /,
     ) -> IndexSetND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4, S5 | U5]]: ...
+    @overload
+    def __add__(
+        self: IndexSetND[_Elem6DT],
+        other: Iterable[_Elem6DU],
+        /,
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def __add__(
+        self: IndexSetND[tuple[Hashable, ...]],
+        other: Iterable[HashableTupleT],
+        /,
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def __add__(
+        self,
+        other: IndexSetND[tuple[Hashable, ...]],
+        /,
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
     def intersection(self, *others: Iterable[object]) -> IndexSetND[ElemNDT]: ...
     @overload
-    def union(self, *others: Iterable[ElemNDT]) -> IndexSetND[ElemNDT]: ...
+    def union(  # pyright: ignore[reportOverlappingOverload]
+        self, *others: Iterable[ElemNDT]
+    ) -> IndexSetND[ElemNDT]: ...
     @overload
     def union(
         self: IndexSetND[tuple[S1, S2]], *others: Iterable[tuple[U1, U2]]
@@ -1300,9 +1372,26 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         self: IndexSetND[tuple[S1, S2, S3, S4, S5]],
         *others: Iterable[tuple[U1, U2, U3, U4, U5]],
     ) -> IndexSetND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4, S5 | U5]]: ...
+    @overload
+    def union(
+        self: IndexSetND[_Elem6DT],
+        *others: Iterable[_Elem6DU],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def union(
+        self: IndexSetND[tuple[Hashable, ...]],
+        *others: Iterable[HashableTupleT],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def union(
+        self,
+        *others: IndexSetND[tuple[Hashable, ...]],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
     def difference(self, *others: Iterable[object]) -> IndexSetND[ElemNDT]: ...
     @overload
-    def symmetric_difference(self, other: Iterable[ElemNDT]) -> IndexSetND[ElemNDT]: ...
+    def symmetric_difference(  # pyright: ignore[reportOverlappingOverload]
+        self, other: Iterable[ElemNDT]
+    ) -> IndexSetND[ElemNDT]: ...
     @overload
     def symmetric_difference(
         self: IndexSetND[tuple[S1, S2]], other: Iterable[tuple[U1, U2]]
@@ -1320,6 +1409,21 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         self: IndexSetND[tuple[S1, S2, S3, S4, S5]],
         other: Iterable[tuple[U1, U2, U3, U4, U5]],
     ) -> IndexSetND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4, S5 | U5]]: ...
+    @overload
+    def symmetric_difference(
+        self: IndexSetND[_Elem6DT],
+        other: Iterable[_Elem6DU],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def symmetric_difference(
+        self: IndexSetND[tuple[Hashable, ...]],
+        other: Iterable[HashableTupleT],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def symmetric_difference(
+        self,
+        other: IndexSetND[tuple[Hashable, ...]],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
     @overload
     def __and__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...
     @overload
@@ -1365,7 +1469,9 @@ class IndexSetND(IndexSetBase[ElemNDT]):
     @overload
     def __iand__(self, other: IndexSetND[tuple[Hashable, ...]]) -> IndexSetND[ElemNDT]: ...
     @overload
-    def __or__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...
+    def __or__(  # pyright: ignore[reportOverlappingOverload]
+        self, other: IndexSetND[ElemNDT]
+    ) -> IndexSetND[ElemNDT]: ...
     @overload
     def __or__(
         self: IndexSetND[tuple[S1, S2]], other: IndexSetND[tuple[U1, U2]]
@@ -1384,7 +1490,22 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         self: IndexSetND[tuple[S1, S2, S3, S4, S5]],
         other: IndexSetND[tuple[U1, U2, U3, U4, U5]],
     ) -> IndexSetND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4, S5 | U5]]: ...
-    def __ior__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...
+    @overload
+    def __or__(
+        self: IndexSetND[_Elem6DT],
+        other: IndexSetND[_Elem6DU],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def __or__(
+        self: IndexSetND[tuple[Hashable, ...]],
+        other: IndexSetND[HashableTupleT],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def __or__(
+        self,
+        other: IndexSetND[tuple[Hashable, ...]],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    def __ior__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...  # type: ignore[misc]
     @overload
     def __sub__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...
     @overload
@@ -1430,7 +1551,9 @@ class IndexSetND(IndexSetBase[ElemNDT]):
     @overload
     def __isub__(self, other: IndexSetND[tuple[Hashable, ...]]) -> IndexSetND[ElemNDT]: ...
     @overload
-    def __xor__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...
+    def __xor__(  # pyright: ignore[reportOverlappingOverload]
+        self, other: IndexSetND[ElemNDT]
+    ) -> IndexSetND[ElemNDT]: ...
     @overload
     def __xor__(
         self: IndexSetND[tuple[S1, S2]], other: IndexSetND[tuple[U1, U2]]
@@ -1448,7 +1571,22 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         self: IndexSetND[tuple[S1, S2, S3, S4, S5]],
         other: IndexSetND[tuple[U1, U2, U3, U4, U5]],
     ) -> IndexSetND[tuple[S1 | U1, S2 | U2, S3 | U3, S4 | U4, S5 | U5]]: ...
-    def __ixor__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...
+    @overload
+    def __xor__(
+        self: IndexSetND[_Elem6DT],
+        other: IndexSetND[_Elem6DU],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def __xor__(
+        self: IndexSetND[tuple[Hashable, ...]],
+        other: IndexSetND[HashableTupleT],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    @overload
+    def __xor__(
+        self,
+        other: IndexSetND[tuple[Hashable, ...]],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...
+    def __ixor__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]: ...  # type: ignore[misc]
     def _groupby(self, *indices: int) -> IndexGroup[ElemNDT]: ...
     @overload
     @deprecated('Wildcard pattern cannot contain all wildcards.', category=None)
