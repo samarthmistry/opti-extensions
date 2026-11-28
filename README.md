@@ -39,8 +39,3 @@ Dev dependencies can be installed with the pip [extras](https://packaging.python
 * Run unit tests and functional tests with: `pytest tests`.
 * Run doctests with: `pytest src`.
 * Run static typing tests with: `mypy tests/typing_tests`.
-
-License
--------
-
-opti-extensions is an open-source project developed by [Samarth Mistry](https://www.linkedin.com/in/samarthmistry) and released under the Apache 2.0 License. See the [LICENSE](https://github.com/samarthmistry/opti-extensions/blob/main/LICENSE) and [NOTICE](https://github.com/samarthmistry/opti-extensions/blob/main/NOTICE) for more details.

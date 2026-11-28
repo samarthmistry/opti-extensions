@@ -76,14 +76,4 @@ Documentation
    auto_examples/index
    Changelog <https://github.com/samarthmistry/opti-extensions/releases>
 
-License
-=======
-
-opti-extensions is an open-source project developed by `Samarth Mistry
-<https://www.linkedin.com/in/samarthmistry/>`_ :fab:`linkedin` and released
-under the Apache 2.0 License. See the `LICENSE <https://github.com/
-samarthmistry/opti-extensions/blob/main/LICENSE>`_ and `NOTICE <https://
-github.com/samarthmistry/opti-extensions/blob/main/NOTICE>`_ for more
-details.
-
 |
