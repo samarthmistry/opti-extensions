@@ -7,7 +7,8 @@ VarDict data structures
 =======================
 
 We give an overview of the VarDict data structures provided in opti-extensions. They
-are immutable subclasses of Python's dict with some additional functionality.
+are read-only mappings (subclasses of collections.abc.Mapping) with some additional
+functionality.
 
 Suppose we want build a model to solve the facility location problem. We'll define the
 variables for this problem with these data structures.
@@ -25,6 +26,9 @@ variables for this problem with these data structures.
 from opti_extensions import IndexSet1D, IndexSetND
 from opti_extensions.docplex import add_variables, VarDict1D, VarDictND
 
+# To show subclass
+import collections.abc
+
 # We'll also work with dataframes and series
 import pandas as pd
 
@@ -41,13 +45,14 @@ mdl = Model()
 # %%
 # .. tip::
 #
-#     **Type annotations**: Being a subclass of Python's `dict`, `VarDict1D` is also a generic
-#     container type and can be annotated accordingly. Additionally, opti-extensions provides a
-#     type-complete interface, enabling most type checkers and LSPs to infer the type automatically.
+#     **Type annotations**: Like Python's `dict`, `VarDict1D` is a generic container type and can
+#     be annotated accordingly (parameterized by key type; the value type is fixed to the solver's
+#     variable type). Additionally, opti-extensions provides a type-complete interface, enabling
+#     most type checkers and LSPs to infer the type automatically.
 
 # %%
 
-print(issubclass(VarDict1D, dict))
+print(issubclass(VarDict1D, collections.abc.Mapping))
 
 # %%
 # Constructor
@@ -73,8 +78,8 @@ select_fac = add_variables(mdl, indexset=FAC, vartype='binary')
 print(select_fac)
 
 # %%
-# Type annotation of `select_fac` is `VarDict1D[str, docplex.mp.dvar.Var]`, similar to
-# dict[str, docplex.mp.dvar.Var]`.
+# Type annotation of `select_fac` is `VarDict1D[str]`, corresponding to
+# `Mapping[str, docplex.mp.dvar.Var]`.
 
 # %%
 # `key_name` & `value_name` attributes
@@ -125,8 +130,8 @@ print(s)
 # ^^^^^^^^^^^^^
 
 # %%
-# VarDict1D is an immutable subclass of python's `dict` i.e., it does not allow any methods that
-# update it once it's created: `clear`, `pop`, `popitem`, `setdefault`, `update`, `fromkeys`. Please
+# VarDict1D is a read-only mapping (subclass of `collections.abc.Mapping`), so it does not
+# provide mutating methods such as `clear`, `pop`, `popitem`, `setdefault`, `update`, or `fromkeys`. Please
 # refer to the `Mapping operations` and `Views` sections of `API Reference` for more details.
 #
 # It provides a special method `lookup` that returns variables for keys present in the
@@ -188,13 +193,14 @@ print(select_fac.sum_squares())
 # %%
 # .. tip::
 #
-#     **Type annotations**: Being a subclass of Python's `dict`, `VarDictND` is also a generic
-#     container type and can be annotated accordingly. Additionally, opti-extensions provides a
-#     type-complete interface, enabling most type checkers and LSPs to infer the type automatically.
+#     **Type annotations**: Like Python's `dict`, `VarDictND` is a generic container type and can
+#     be annotated accordingly (parameterized by key type; the value type is fixed to the solver's
+#     variable type). Additionally, opti-extensions provides a type-complete interface, enabling
+#     most type checkers and LSPs to infer the type automatically.
 
 # %%
 
-print(issubclass(VarDictND, dict))
+print(issubclass(VarDictND, collections.abc.Mapping))
 
 # %%
 # Constructor
@@ -223,8 +229,8 @@ dem_alloc = add_variables(mdl, indexset=FAC_CUST, vartype='continuous')
 print(dem_alloc)
 
 # %%
-# Type annotation of `dem_alloc` is `VarDict1D[tuple[str, int], docplex.mp.dvar.Var]`, similar to
-# `dict[tuple[str, int], docplex.mp.dvar.Var]`
+# Type annotation of `dem_alloc` is `VarDictND[tuple[str, int]]`, corresponding to
+# `Mapping[tuple[str, int], docplex.mp.dvar.Var]`.
 
 # %%
 # `key_names` & `value_name` attributes
@@ -275,8 +281,8 @@ print(s)
 # ^^^^^^^^^^^^^
 
 # %%
-# VarDictND is an immutable subclass of python's `dict` i.e., it does not allow any methods that
-# update it once it's created: `clear`, `pop`, `popitem`, `setdefault`, `update`, `fromkeys`. Please
+# VarDictND is a read-only mapping (subclass of `collections.abc.Mapping`), so it does not
+# provide mutating methods such as `clear`, `pop`, `popitem`, `setdefault`, `update`, or `fromkeys`. Please
 # refer to the `Mapping operations` and `Views` sections of `API Reference` for more details.
 #
 # It provides a special method `lookup` that returns variables for keys present in the

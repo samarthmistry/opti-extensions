@@ -4,6 +4,8 @@
 
 """Add variable functionality."""
 
+from types import MappingProxyType
+
 import pytest
 from gurobipy import GRB
 
@@ -30,6 +32,7 @@ def test_addVars_pass(mdl, mdl_2, indexset, vtype):
     'indexset, paramdict',
     [
         (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'A': 1, 'B': 1, 'C': 1})),
+        (IndexSet1D(['A', 'B', 'C']), MappingProxyType({'A': 1, 'B': 1, 'C': 1})),
         (IndexSetND(range(2), range(2)), ParamDictND({(0, 0): 1, (0, 1): 1, (1, 0): 1, (1, 1): 1})),
     ],
 )
@@ -38,8 +41,15 @@ def test_addVars_paramdict_bound(mdl, indexset, paramdict, bound_type):
     bound_kwargs_1 = {bound_type: paramdict}
     one = addVars(mdl, indexset, vtype=GRB.CONTINUOUS, name='A', **bound_kwargs_1)
 
-    bound_kwargs_2 = {bound_type: paramdict}
+    bound_kwargs_2 = {bound_type: dict(paramdict)}
     two = mdl.addVars(indexset, vtype=GRB.CONTINUOUS, name='A', **bound_kwargs_2)
 
     mdl.update()
     assert repr(dict(one)) == repr(two)
+
+
+def test_addVars_default_empty_name_sets_value_name_none(mdl):
+    v1 = addVars(mdl, IndexSet1D(['A', 'B']))
+    assert v1.value_name is None
+    v2 = addVars(mdl, IndexSet1D(['C', 'D']), name='VAR')
+    assert v2.value_name == 'VAR'

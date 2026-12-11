@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Literal, overload
+from typing import Any, Literal
 
 from docplex.mp.dvar import Var
 from docplex.mp.model import Model
@@ -19,8 +19,16 @@ from docplex.mp.vartype import (
     SemiIntegerVarType,
 )
 
-from .._index_sets import Elem1DT, ElemNDT, IndexSet1D, IndexSetND
-from .._param_dicts import ParamDict1D, ParamDictND, ParamT
+from .._index_sets import IndexSet1D, IndexSetND
+from .._param_dicts import ParamDict1D, ParamDictND
+from .._typing import (
+    Elem1DT,
+    ElemNDT,
+    ElemNDU,
+    LbParamT,
+    ParamT,
+    UbParamT,
+)
 from ._var_dicts import VarDict1D, VarDictND
 
 
@@ -44,6 +52,8 @@ def _get_docpx_vartype(
 
     Raises
     ------
+    TypeError
+        If the variable type is not a string.
     ValueError
         If the variable type name is invalid.
     """
@@ -67,7 +77,7 @@ def _get_docpx_vartype(
 
 def _paramdictNd_as_bound(
     indexset: IndexSetND[ElemNDT],
-    bound: ParamDictND[ElemNDT, ParamT],
+    bound: ParamDictND[ElemNDU, ParamT],
     bound_type: Literal['lb', 'ub'],
 ) -> Callable[..., int | float | None]:
     """Use ParamDictND as DOcplex variable bound.
@@ -92,7 +102,7 @@ def _paramdictNd_as_bound(
     ValueError
         ParamDict keys and indexset have tuple elements of different lengths.
     """
-    if (not bound) or (bound and bound._indexset._tuplelen == indexset._tuplelen):
+    if (not bound) or (bound and bound._tuplelen == indexset._tuplelen):
         return bound.get
     else:
         raise ValueError(f'{bound_type} keys and indexset have tuple elements of different lengths')
@@ -104,8 +114,8 @@ def _preprocess_bound(
     | float
     | Sequence[int | float | None]
     | Callable[..., int | float | None]
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
+    | ParamDict1D[Any, ParamT]
+    | ParamDictND[Any, ParamT]
     | None,
     bound_type: Literal['lb', 'ub'],
 ) -> int | float | Sequence[int | float | None] | Callable[..., int | float | None] | None:
@@ -115,14 +125,14 @@ def _preprocess_bound(
     ----------
     indexset : IndexSet1D or IndexSetND
         Index-set for defining the variables.
-    bound : int or float or Sequence or function or ParamDict or None
+    bound : int or float or sequence or function or ParamDict or None
         Variable bound.
     bound_type : str
         Bound type, either ``'lb'`` or ``'ub'``.
 
     Returns
     -------
-    int or float or Sequence or function or None
+    int or float or sequence or function or None
         DOcplex variable bound for the `Model.xyz_var_dict` method.
 
     Raises
@@ -148,51 +158,9 @@ def _preprocess_bound(
         return bound
 
 
-@overload
-def add_variable(  # numpydoc ignore=GL08
-    model: Model,
-    vartype: Literal[
-        'continuous',
-        'integer',
-        'binary',
-        'semicontinuous',
-        'semiinteger',
-        'C',
-        'I',
-        'B',
-        'SC',
-        'SI',
-    ],
-    lb: int | float,
-    ub: int | float | None = ...,
-    name: str | None = ...,
-) -> Var: ...
-
-
-@overload
-def add_variable(  # numpydoc ignore=GL08
-    model: Model,
-    vartype: Literal['continuous', 'integer', 'binary', 'C', 'I', 'B'],
-    lb: int | float | None = ...,
-    ub: int | float | None = ...,
-    name: str | None = ...,
-) -> Var: ...
-
-
 def add_variable(
     model: Model,
-    vartype: Literal[
-        'continuous',
-        'integer',
-        'binary',
-        'semicontinuous',
-        'semiinteger',
-        'C',
-        'I',
-        'B',
-        'SC',
-        'SI',
-    ],
+    vartype: str,
     lb: int | float | None = None,
     ub: int | float | None = None,
     name: str | None = None,
@@ -215,7 +183,7 @@ def add_variable(
         * ``'semicontinuous'`` or ``'SC'``
         * ``'semiinteger'`` or ``'SI'``
 
-    lb : int or float
+    lb : int or float, optional
         Lower bound. Default ``None`` corresponds to:
 
         * Continuous: 0
@@ -242,6 +210,8 @@ def add_variable(
 
     Raises
     ------
+    TypeError
+        If `model` is not a DOcplex model, or `vartype` is not a string.
     ValueError
         If the variable type is invalid.
     ValueError
@@ -280,146 +250,27 @@ def add_variable(
     return model.var(vt, lb, ub, name)
 
 
-@overload
-def add_variables(  # numpydoc ignore=GL08
-    model: Model,
-    indexset: IndexSet1D[Elem1DT],
-    vartype: Literal[
-        'continuous',
-        'integer',
-        'binary',
-        'semicontinuous',
-        'semiinteger',
-        'C',
-        'I',
-        'B',
-        'SC',
-        'SI',
-    ],
-    lb: int
-    | float
-    | Sequence[int | float]
-    | Callable[..., int | float]
-    | ParamDict1D[Elem1DT, ParamT],
-    ub: int
-    | float
-    | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDict1D[Elem1DT, ParamT]
-    | None = ...,
-    name: str | Callable[..., str] | None = ...,
-    key_format: str | None = ...,
-) -> VarDict1D[Elem1DT, Var]: ...
-
-
-@overload
-def add_variables(  # numpydoc ignore=GL08
-    model: Model,
-    indexset: IndexSet1D[Elem1DT],
-    vartype: Literal['continuous', 'integer', 'binary', 'C', 'I', 'B'],
-    lb: int
-    | float
-    | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDict1D[Elem1DT, ParamT]
-    | None = ...,
-    ub: int
-    | float
-    | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDict1D[Elem1DT, ParamT]
-    | None = ...,
-    name: str | Callable[..., str] | None = ...,
-    key_format: str | None = ...,
-) -> VarDict1D[Elem1DT, Var]: ...
-
-
-@overload
-def add_variables(  # numpydoc ignore=GL08
-    model: Model,
-    indexset: IndexSetND[ElemNDT],
-    vartype: Literal[
-        'continuous',
-        'integer',
-        'binary',
-        'semicontinuous',
-        'semiinteger',
-        'C',
-        'I',
-        'B',
-        'SC',
-        'SI',
-    ],
-    lb: int
-    | float
-    | Sequence[int | float]
-    | Callable[..., int | float]
-    | ParamDictND[ElemNDT, ParamT],
-    ub: int
-    | float
-    | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDictND[ElemNDT, ParamT]
-    | None = ...,
-    name: str | Callable[..., str] | None = ...,
-    key_format: str | None = ...,
-) -> VarDictND[ElemNDT, Var]: ...
-
-
-@overload
-def add_variables(  # numpydoc ignore=GL08
-    model: Model,
-    indexset: IndexSetND[ElemNDT],
-    vartype: Literal['continuous', 'integer', 'binary', 'C', 'I', 'B'],
-    lb: int
-    | float
-    | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDictND[ElemNDT, ParamT]
-    | None = ...,
-    ub: int
-    | float
-    | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDictND[ElemNDT, ParamT]
-    | None = ...,
-    name: str | Callable[..., str] | None = ...,
-    key_format: str | None = ...,
-) -> VarDictND[ElemNDT, Var]: ...
-
-
 def add_variables(
     model: Model,
     indexset: IndexSet1D[Elem1DT] | IndexSetND[ElemNDT],
-    vartype: Literal[
-        'continuous',
-        'integer',
-        'binary',
-        'semicontinuous',
-        'semiinteger',
-        'C',
-        'I',
-        'B',
-        'SC',
-        'SI',
-    ],
+    vartype: str,
     lb: int
     | float
     | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
+    | Callable[[Any], int | float | None]
+    | ParamDict1D[Any, LbParamT]
+    | ParamDictND[Any, LbParamT]
     | None = None,
     ub: int
     | float
     | Sequence[int | float | None]
-    | Callable[..., int | float | None]
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
+    | Callable[[Any], int | float | None]
+    | ParamDict1D[Any, UbParamT]
+    | ParamDictND[Any, UbParamT]
     | None = None,
-    name: str | Callable[..., str] | None = None,
+    name: str | Callable[[Any], str] | None = None,
     key_format: str | None = None,
-) -> VarDict1D[Elem1DT, Var] | VarDictND[ElemNDT, Var]:
+) -> VarDict1D[Elem1DT] | VarDictND[ElemNDT]:
     """Create and add multiple variables (corresponding to an index-set) to the DOcplex model.
 
     This function extends DOcplex's `Model.xyz_var_dict` methods by wrapping them and returning
@@ -449,7 +300,7 @@ def add_variables(
         * A number - if all variables share the same lower bound.
         * A sequence of numbers - one for each variable.
         * A function - that returns a number when called on each element of index-set.
-        * A ParamDict - with keys following the same structute as the index-set elements and values
+        * A ParamDict - with keys following the same structure as the index-set elements and values
           representing the lower bound; will fallback to ``None`` for index-set elements not found
           in ParamDict keys.
 
@@ -467,7 +318,7 @@ def add_variables(
         * A number - if all variables share the same upper bound.
         * A sequence of numbers - one for each variable.
         * A function - that returns a number when called on each element of the index-set.
-        * A ParamDict - with keys following the same structute as the index-set elements and values
+        * A ParamDict - with keys following the same structure as the index-set elements and values
           representing the upper bound; will fallback to ``None`` for index-set elements not found
           in ParamDict keys.
 
@@ -481,7 +332,7 @@ def add_variables(
         * A function - that generates a name when called on each element of the index-set.
         * ``None``.
 
-        Default is None. It will also be used as the ``value_name`` attribute of
+        Default is ``None``. It will also be used as the ``value_name`` attribute of
         VarDict1D/VarDictND.
     key_format : format str (should include '%s'), optional
         Defines how index-set elements are incorporated into variable names, by default ``'_%s'``.
@@ -492,12 +343,21 @@ def add_variables(
 
     Raises
     ------
+    TypeError
+        If `model` is not a DOcplex model, `indexset` is not an IndexSet1D or IndexSetND, or
+        `vartype` is not a string.
+    TypeError
+        If `lb` or `ub` is a ParamDictND and `indexset` is IndexSet1D, or vice versa.
     ValueError
         If the index-set is empty.
     ValueError
         If the variable type is invalid.
     ValueError
-        If no lower bound is specified for Semicontinuous or Semiinteger variable type.
+        If no lower bound is specified for Semicontinuous or Semiinteger variable type, or a
+        lower bound is not available for all variables.
+    ValueError
+        If `lb` or `ub` is a ParamDict whose keys and the index-set have tuple elements of
+        different lengths.
 
     See Also
     --------
@@ -533,7 +393,7 @@ def add_variables(
     """
     if not isinstance(model, Model):
         raise TypeError('`model` should be docplex.mp.model.Model')
-    if not isinstance(indexset, IndexSet1D | IndexSetND):
+    if not isinstance(indexset, IndexSet1D) and not isinstance(indexset, IndexSetND):
         raise TypeError('`indexset` should be either IndexSet1D or IndexSetND')
     if not indexset:
         raise ValueError(f'{indexset.__class__.__name__} is empty')
@@ -551,7 +411,7 @@ def add_variables(
         ):
             raise ValueError(
                 f'Did not get a lower bound for all variables; not allowed for {vt.short_name}'
-                'variable type'
+                ' variable type'
             )
 
     docpx_var_dict = model.var_dict(indexset, vt, lb, ub, name, key_format)

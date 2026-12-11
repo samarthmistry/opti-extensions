@@ -8,17 +8,35 @@ from __future__ import annotations
 
 import statistics
 from collections import abc
-from collections.abc import Callable, Iterable, MutableMapping, Sequence
-from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, cast, overload
+from collections.abc import Collection, Hashable, Iterable, Mapping, MutableMapping
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
-from ._dict_mixins import DefaultT, Dict1DMixin, DictBaseMixin, DictNDMixin
-from ._index_sets import Elem1DT, ElemNDT, ElemT, IndexSet1D, IndexSetBase, IndexSetND
+from typing_extensions import Self, Unpack
+
+from ._dict_mixins import Dict1DMixin, DictBaseMixin, DictNDMixin, _is_dict_base
+from ._helpers import (
+    _check_all_scalars,
+    _check_all_tuples,
+    _check_tuple_len,
+    _is_mapping,
+    _validate_str_sequence,
+)
+from ._index_sets import IndexGroup
+from ._typing import (
+    DefaultT,
+    Elem1DT,
+    Elem1DU,
+    ElemNDT,
+    ElemNDU,
+    ElemT,
+    ParamT,
+    ParamValT,
+    SequenceNotStr,
+    Ts,
+)
 
 if TYPE_CHECKING:
-    from ._misc_types import MinimalRepresentationPrinter
-
-ParamT = TypeVar('ParamT', bound=int | float)
+    import pandas as pd
 
 
 class _RAISE_KEYERROR:
@@ -28,47 +46,56 @@ class _RAISE_KEYERROR:
 _raise_keyerror = _RAISE_KEYERROR()
 
 
-_builtin_op: dict[str, Callable[..., int | float]] = {
-    'sum': sum,
-    'min': partial(min, default=0),
-    'max': partial(max, default=0),
-}
+def _sum_values(values: Iterable[ParamT]) -> ParamT:
+    """Sum non-empty parameter values while preserving ``ParamT`` precision.
+
+    Parameters
+    ----------
+    values : iterable of int or float
+        Parameter values to sum.
+
+    Returns
+    -------
+    int or float
+        Sum of the values.
+    """
+    it = iter(values)
+    return sum(it, next(it))
 
 
-class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
-    """Base class for custom subclasses of `dict` to define parameters.
+class ParamDictBase(DictBaseMixin[ElemT, ParamT], MutableMapping[ElemT, ParamT]):
+    """Base class for custom mappings to define parameters.
 
     Provides runtime type checks to ensure parameter values are `int` or `float`.
 
     Parameters
     ----------
-    mapping : dict or dict-like mapping, optional
+    mapping : dict or dict-like mapping
         Input data to be encapsulated in the ParamDict.
-    indexset : IndexSetBase
-        Keys of mapping encapsulated in an IndexSet.
+
+    Raises
+    ------
+    TypeError
+        If input includes value(s) that are not int or float.
     """
 
     # Private attributes
     # ------------------
-    # _indexset : IndexSetBase
-    #     Index-set of keys.
+    # _data : dict
+    #     Underlying dictionary of keys and parameter values.
 
-    __slots__ = ('_indexset',)
+    __slots__ = ('_data',)
 
-    def __init__(
-        self, mapping: MutableMapping[ElemT, ParamT], /, *, indexset: IndexSetBase[ElemT]
-    ) -> None:
+    def __init__(self, mapping: Mapping[ElemT, ParamT], /) -> None:
         if any(not self._is_valid_value_type(x) for x in mapping.values()):
             raise TypeError("input mapping's values should be either int or float")
 
-        self._indexset = indexset
-        """Index-set of keys."""
-
-        super().__init__(mapping)
+        self._data: dict[ElemT, ParamT] = dict(mapping)
+        """Underlying dictionary of parameter values."""
 
     @staticmethod
-    def _is_valid_value_type(value: ParamT) -> bool:
-        """Check if the type of a value is valid (either int or float) or not.
+    def _is_valid_value_type(value: Any) -> bool:
+        """Check if the type of a value is valid (either int or float, excluding bool) or not.
 
         Parameters
         ----------
@@ -78,63 +105,69 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         -------
         bool
         """
-        return isinstance(value, int | float)
+        return isinstance(value, int | float) and not isinstance(value, bool)
 
-    def __setitem__(self, key: ElemT, value: ParamT, /) -> None:
-        # Set `self[key]` to `value`.
-        if self._is_valid_value_type(value):
-            if key in self._indexset:
-                super().__setitem__(key, value)
-            else:
-                try:
-                    self._indexset.append(key)
-                    super().__setitem__(key, value)
-                except Exception as exc:
-                    self._reraise_exc_from_indexset(exc)
-        else:
-            raise TypeError('`value` should be either int or float')
-
-    def __delitem__(self, key: ElemT, /) -> None:
-        # Remove `self[key]`.
-        super().__delitem__(key)
-        self._indexset.remove(key)
-
-    def clear(self) -> None:
-        """Remove all items from the ParamDict."""
-        super().clear()
-        self._indexset.clear()
-
-    def copy(self) -> NoReturn:
-        """Not supported by ParamDict."""
-        self._raise_not_supported_err('copy')
-
-    @overload
-    def get(self, key: ElemT, default: None = ..., /) -> ParamT | None: ...  # numpydoc ignore=GL08
-
-    @overload
-    def get(self, key: ElemT, default: ParamT = ..., /) -> ParamT: ...  # numpydoc ignore=GL08
-
-    @overload
-    def get(
-        self, key: ElemT, default: DefaultT = ..., /
-    ) -> ParamT | DefaultT: ...  # numpydoc ignore=GL08
-
-    def get(self, key: ElemT, default: DefaultT | None = None, /) -> ParamT | DefaultT | None:
-        """Get the parameter value for the specified key, or the default if not found.
+    def _validate_keys(self, keys: Collection[Any]) -> None:
+        """Validate new keys before inserting into ``_data``.
 
         Parameters
         ----------
-        key : key
-        default : Any, optional
-
-        Returns
-        -------
-        int or float or ``default``
+        keys : collection
+            Keys to validate.
         """
-        return super().get(key, default)
+
+    def _on_keys_changed(self) -> None:
+        """Handle key insertions or removals."""
+
+    def _check_compatible_mapping(self, other: object) -> None:
+        """Reject incompatible mapping dimensions before merging or updating.
+
+        Parameters
+        ----------
+        other : object
+            Candidate mapping or iterable being merged.
+
+        Raises
+        ------
+        TypeError
+            If `other` is a custom mapping with incompatible dimensionality.
+        """
+        if _is_dict_base(other) and other._is_nd != self._is_nd:
+            raise TypeError(
+                f'{self.__class__.__name__} cannot be updated with {type(other).__name__}'
+            )
+
+    def __setitem__(self, key: ElemT, value: ParamT, /) -> None:
+        # Set `self[key]` to `value`.
+        if not self._is_valid_value_type(value):
+            raise TypeError('`value` should be either int or float')
+        try:
+            in_data = key in self._data
+        except TypeError:
+            self._validate_keys([key])
+            raise
+        if in_data:
+            self._data[key] = value
+            return
+        self._validate_keys([key])
+        self._data[key] = value
+        self._on_keys_changed()
+
+    def __delitem__(self, key: ElemT, /) -> None:
+        # Remove `self[key]`.
+        del self._data[key]
+        self._on_keys_changed()
+
+    def clear(self) -> None:
+        """Remove all items from the ParamDict."""
+        self._data.clear()
+        self._on_keys_changed()
 
     @overload
     def pop(self, key: ElemT, /) -> ParamT: ...  # numpydoc ignore=GL08
+
+    @overload
+    def pop(self, key: ElemT, default: ParamT, /) -> ParamT: ...  # numpydoc ignore=GL08
 
     @overload
     def pop(
@@ -144,12 +177,12 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
     def pop(
         self, key: ElemT, default: DefaultT | _RAISE_KEYERROR = _raise_keyerror, /
     ) -> ParamT | DefaultT:
-        """Remove the specified key and return it's parameter value, or the default if not found.
+        """Remove the specified key and return its parameter value, or the default if not found.
 
         Parameters
         ----------
         key : key
-        default : int or float, optional
+        default : Any, optional
 
         Returns
         -------
@@ -158,14 +191,17 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         Raises
         ------
         KeyError
-            If key not found in the ParamDict.
+            If key not found in the ParamDict and `default` is not provided.
         """
-        if key in self:
-            self._indexset.remove(key)
         if isinstance(default, _RAISE_KEYERROR):
-            return super().pop(key)
-        else:
-            return super().pop(key, default)
+            val = self._data.pop(key)
+            self._on_keys_changed()
+            return val
+        if key in self._data:
+            val = self._data.pop(key)
+            self._on_keys_changed()
+            return val
+        return default
 
     def popitem(self) -> tuple[ElemT, ParamT]:
         """Remove and return the last inserted key and parameter value pair from the ParamDict.
@@ -174,9 +210,14 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         -------
         (key, int or float)
             Tuple of key, parameter value.
+
+        Raises
+        ------
+        KeyError
+            If the ParamDict is empty.
         """
-        item = super().popitem()
-        self._indexset.remove(item[0])
+        item = self._data.popitem()
+        self._on_keys_changed()
         return item
 
     def setdefault(self, key: ElemT, default: ParamT, /) -> ParamT:
@@ -192,74 +233,95 @@ class ParamDictBase(dict[ElemT, ParamT], DictBaseMixin[ElemT, ParamT]):
         Returns
         -------
         int or float
-        """
-        if self._is_valid_value_type(default):
-            if key not in self._indexset:
-                try:
-                    self._indexset.append(key)
-                except Exception as exc:
-                    self._reraise_exc_from_indexset(exc)
-            return super().setdefault(key, default)
-        raise TypeError('`default` should be either int or float')
-
-    def update(self, *args: Any, **kwargs: Any) -> NoReturn:
-        """Not supported by ParamDict."""
-        self._raise_not_supported_err('update')
-
-    @classmethod
-    def fromkeys(cls, keys: Any, value: Any = None, /) -> NoReturn:
-        """Not supported by ParamDict."""
-        raise AttributeError(f'`fromkeys` is not supported by {cls.__name__}')
-
-    def _check_for_calc_stat(self, stat_func: str) -> None:
-        """Perform validation checks before calculating a statistic with parameter values.
-
-        Parameters
-        ----------
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
 
         Raises
         ------
+        TypeError
+            If `default` is not int or float, or if `key` has an invalid type.
         ValueError
-            If `stat_func` not found in the `statistics` module.
-        StatisticsError
-            If the ParamDict is empty.
+            If `key` is invalid (e.g., tuple key of different length in ParamDictND).
         """
-        if stat_func not in ('sum', 'min', 'max') and not hasattr(statistics, stat_func):
-            raise ValueError('Given `stat_func` not found in the `statistics` module')
-        if not self:
-            raise statistics.StatisticsError(
-                'Cannot calculate `%s` as the ParamDict is empty', stat_func
-            )
+        if not self._is_valid_value_type(default):
+            raise TypeError('`default` should be either int or float')
+        try:
+            in_data = key in self._data
+        except TypeError:
+            self._validate_keys([key])
+            raise
+        if in_data:
+            return self._data[key]
+        self._validate_keys([key])
+        self._data[key] = default
+        self._on_keys_changed()
+        return default
 
-    def _calc_stat_all(self, stat_func: str) -> int | float:
-        """Calculate a statistic with all parameter values.
+    def update(self, other: Any = (), /, **kwargs: ParamT) -> None:
+        """Update the ParamDict atomically with key/value pairs from `other` and `kwargs`.
 
-        Supports sum, min, max, and any statistical function provided in the `statistics` module of
-        the standard library.
+        Validates all incoming keys and values before mutating ``self`` so a validation failure
+        leaves the ParamDict unchanged.
 
         Parameters
         ----------
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
+        other : Mapping or iterable of (key, value), optional
+            Source of key/value pairs to insert or overwrite.
+        **kwargs : int or float
+            Additional keyword key/value pairs (for string-keyed ParamDict1D).
 
-        Returns
-        -------
-        int or float
+        Raises
+        ------
+        TypeError
+            If `other` has incompatible dimensionality, invalid key types, or non-numeric values.
+        ValueError
+            If `other` introduces tuple keys of inconsistent or mismatched arity.
         """
-        if stat_func in ('sum', 'min', 'max'):
-            res: int | float = _builtin_op[stat_func](self.values())
-        else:
-            res = getattr(statistics, stat_func)(self.values())
+        self._check_compatible_mapping(other)
 
-        return res
+        new_items: dict[Any, Any] = {}
+        if _is_mapping(other):
+            new_items.update(other)
+        elif hasattr(other, 'keys'):
+            for k in other.keys():
+                new_items[k] = other[k]
+        else:
+            for k, v in other:
+                new_items[k] = v
+        if kwargs:
+            new_items.update(kwargs)
+
+        if not new_items:
+            return
+
+        self._validate_keys(new_items.keys())
+        if any(not self._is_valid_value_type(v) for v in new_items.values()):
+            raise TypeError("input mapping's values should be either int or float")
+
+        has_new_keys = not (new_items.keys() <= self._data.keys())
+        self._data.update(new_items)
+        if has_new_keys:
+            self._on_keys_changed()
+
+    def _ensure_nonempty(self, stat_name: str) -> None:
+        """Raise ``StatisticsError`` when calculating ``stat_name`` on an empty ParamDict.
+
+        Parameters
+        ----------
+        stat_name : str
+            Name of the statistic being calculated.
+
+        Raises
+        ------
+        StatisticsError
+            If the ParamDict is empty.
+        """
+        if not self._data:
+            raise statistics.StatisticsError(
+                f'Cannot calculate `{stat_name}` as the ParamDict is empty'
+            )
 
 
 class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
-    """Custom subclass of `dict` to define parameters with 1-dim scalar keys.
+    """Custom mapping data structure to define parameters with 1-dim scalar keys.
 
     Requires all keys to be unique scalars (such as `int`, `str`, `pd.Timestamp`, etc.) and all
     values to be `int` or `float`.
@@ -275,6 +337,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
 
     Raises
     ------
+    TypeError
+        If `mapping` is not a dict or dict-like mapping.
     TypeError
         If input includes key(s) that are not scalar (any iterable except string).
     TypeError
@@ -303,16 +367,11 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
     {'JAN': 31, 'FEB': 28, 'MAR': 31}
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSet1D
-    #     Index-set of 1-dim scalar keys.
-
     __slots__ = ('_key_name', '_value_name')
 
     def __init__(
         self,
-        mapping: MutableMapping[Elem1DT, ParamT] | None = None,
+        mapping: Mapping[Elem1DT, ParamT] | None = None,
         /,
         *,
         key_name: str | None = None,
@@ -322,28 +381,86 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         self.value_name = value_name
 
         if mapping is None:
-            mapping = {}
-            self._indexset: IndexSet1D[Elem1DT] = IndexSet1D(name=self.key_name)
-            """Index-set of 1-dim scalar keys."""
+            super().__init__({})
         else:
-            if not isinstance(mapping, abc.MutableMapping):
+            if not isinstance(mapping, abc.Mapping):
                 raise TypeError('input should be a dict or dict-like mapping')
-            try:
-                self._indexset = IndexSet1D(mapping, name=self.key_name)
-            except Exception as exc:
-                self._reraise_exc_from_indexset(exc, caller='IndexSet1D')
+            _check_all_scalars(mapping.keys(), noun='key')
+            super().__init__(mapping)
 
-        super().__init__(mapping, indexset=self._indexset)
+    def _validate_keys(self, keys: Collection[Any]) -> None:
+        """Validate new keys before inserting into ``_data``.
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
+        Parameters
+        ----------
+        keys : collection
+            Keys to validate.
+        """
+        _check_all_scalars(keys, noun='key')
 
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
+    @staticmethod
+    def _from_validated(
+        data: dict[Elem1DU, ParamValT],
+        *,
+        key_name: str | None = None,
+        value_name: str | None = None,
+    ) -> ParamDict1D[Elem1DU, ParamValT]:
+        """Construct a ParamDict1D directly from pre-validated data.
+
+        Parameters
+        ----------
+        data : dict
+            Validated mapping of scalar keys to numeric values.
+        key_name : str, optional
+            Optional key dimension name.
+        value_name : str, optional
+            Optional value name.
+
+        Returns
+        -------
+        ParamDict1D
+        """
+        obj = cast('ParamDict1D[Elem1DU, ParamValT]', object.__new__(ParamDict1D))
+        obj.key_name = key_name
+        obj.value_name = value_name
+        obj._data = data
+        return obj
+
+    def copy(self) -> ParamDict1D[Elem1DT, ParamT]:
+        """Return a shallow copy of the ParamDict1D.
+
+        Returns
+        -------
+        ParamDict1D
+        """
+        return ParamDict1D._from_validated(
+            self._data.copy(), key_name=self._key_name, value_name=self._value_name
+        )
+
+    def __copy__(self) -> ParamDict1D[Elem1DT, ParamT]:
+        return self.copy()
+
+    def __or__(self, other: Mapping[Any, Any]) -> ParamDict1D[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, DictNDMixin):
+            return NotImplemented
+        res: ParamDict1D[Any, Any] = self.copy()
+        res.update(other)
+        return res
+
+    def __ror__(self, other: Mapping[Any, Any]) -> ParamDict1D[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, DictNDMixin):
+            return NotImplemented
+        res: ParamDict1D[Any, Any] = ParamDict1D(
+            other, key_name=self._key_name, value_name=self._value_name
+        )
+        res._data.update(self._data)
+        return res
+
+    def __ior__(self, other: Mapping[Any, Any]) -> Self:
+        if not isinstance(other, abc.Mapping) or isinstance(other, DictNDMixin):
+            return NotImplemented
+        self.update(other)
+        return self
 
     def lookup(self, key: Elem1DT) -> ParamT | Literal[0]:
         """Get the parameter value for the specified key, or zero if it is not found.
@@ -364,37 +481,147 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.lookup('desk')
         0
         """
-        return super().get(key, 0)
+        return super().lookup(key)
 
-    def _calc_stat(self, stat_func: str) -> int | float:
-        """Calculate a statistic with all parameter values.
-
-        Supports sum, min, max, and any statistical function provided in the `statistics` module of
-        the standard library.
+    @classmethod
+    def from_series(
+        cls,
+        series: pd.Series[ParamValT],
+        *,
+        key_name: str | None = None,
+        value_name: str | None = None,
+    ) -> ParamDict1D[Hashable, ParamValT]:
+        """Create a ParamDict1D from a pandas Series.
 
         Parameters
         ----------
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
+        series : Series
+            Input pandas Series whose index labels form keys and values form parameters.
+        key_name : str, optional
+            Name for the parameter keys. If not provided, defaults to the Series' `index.name`
+            (as str) if set, or None.
+        value_name : str, optional
+            Name for the parameter values. If not provided, defaults to the Series' `name`
+            (as str) if set, or None.
 
         Returns
         -------
-        int or float
+        ParamDict1D
 
         Raises
         ------
         ValueError
-            If `stat_func` not found in the `statistics` module.
-        StatisticsError
-            If the ParamDict is empty.
+            If the Series index contains duplicate labels.
+        TypeError
+            If the Series has a MultiIndex (multi-level index).
+        TypeError
+            If the Series index contains non-scalar labels (any iterable except string).
+        TypeError
+            If the Series values are not int or float.
+
+        See Also
+        --------
+        ParamDict1D.from_dataframe : Create a ParamDict1D from DataFrame columns.
+        ParamDictND.from_series : Create a ParamDictND from a MultiIndex Series.
+        ParamDictND.from_dataframe : Create a ParamDictND from DataFrame columns.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import ParamDict1D
+        >>> s = pd.Series(
+        ...     [200, 500], index=pd.Index(['chair', 'desk'], name='PRODUCT'), name='UNITS'
+        ... )
+        >>> ParamDict1D.from_series(s)
+        ParamDict1D: PRODUCT -> UNITS
+        {'chair': 200, 'desk': 500}
+        >>> ParamDict1D.from_series(s, key_name='ITEM', value_name='QTY')
+        ParamDict1D: ITEM -> QTY
+        {'chair': 200, 'desk': 500}
         """
-        self._check_for_calc_stat(stat_func)
-        res = self._calc_stat_all(stat_func)
+        if getattr(series.index, 'nlevels', 1) > 1:
+            raise TypeError(
+                'MultiIndex is not supported by ParamDict1D; use ParamDictND.from_series'
+            )
+        if not series.empty:
+            _check_all_scalars(series.index, noun='key')
+            if series.index.has_duplicates:
+                raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
+        if key_name is None and series.index.name is not None:
+            key_name = str(series.index.name)
+        if value_name is None and series.name is not None:
+            value_name = str(series.name)
+        data = series.to_dict()
+        if any(not cls._is_valid_value_type(v) for v in data.values()):
+            raise TypeError("input mapping's values should be either int or float")
+        return ParamDict1D._from_validated(data, key_name=key_name, value_name=value_name)
 
-        return res
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        *,
+        key_col: str,
+        value_col: str,
+        key_name: str | None = None,
+        value_name: str | None = None,
+    ) -> ParamDict1D[Hashable, int | float]:
+        """Create a ParamDict1D from two columns of a pandas DataFrame.
 
-    def sum(self) -> int | float:
+        Parameters
+        ----------
+        df : DataFrame
+            Input pandas DataFrame.
+        key_col : str
+            Name of column to use for parameter keys.
+        value_col : str
+            Name of column to use for parameter values.
+        key_name : str, optional
+            Name for the parameter keys. If not provided, defaults to `key_col`.
+        value_name : str, optional
+            Name for the parameter values. If not provided, defaults to `value_col`.
+
+        Returns
+        -------
+        ParamDict1D
+
+        Raises
+        ------
+        ValueError
+            If the `key_col` contains duplicate values.
+        KeyError
+            If `key_col` or `value_col` is not found in DataFrame columns.
+        TypeError
+            If `key_col` contains non-scalar values (any iterable except string).
+        TypeError
+            If `value_col` contains values that are not int or float.
+
+        See Also
+        --------
+        ParamDict1D.from_series : Create a ParamDict1D from a pandas Series.
+        ParamDictND.from_dataframe : Create a ParamDictND from DataFrame columns.
+        ParamDictND.from_series : Create a ParamDictND from a MultiIndex Series.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import ParamDict1D
+        >>> df = pd.DataFrame({'PRODUCT': ['chair', 'desk'], 'UNITS': [200, 500]})
+        >>> ParamDict1D.from_dataframe(df, key_col='PRODUCT', value_col='UNITS')
+        ParamDict1D: PRODUCT -> UNITS
+        {'chair': 200, 'desk': 500}
+        >>> ParamDict1D.from_dataframe(
+        ...     df, key_col='PRODUCT', value_col='UNITS', key_name='ITEM', value_name='QTY'
+        ... )
+        ParamDict1D: ITEM -> QTY
+        {'chair': 200, 'desk': 500}
+        """
+        s = df[value_col].set_axis(df[key_col])
+        k_name = key_name if key_name is not None else key_col
+        v_name = value_name if value_name is not None else value_col
+        return cls.from_series(s, key_name=k_name, value_name=v_name)
+
+    def sum(self) -> ParamT:
         """Calculate the sum of parameter values.
 
         Returns
@@ -412,9 +639,10 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.sum()
         118
         """
-        return self._calc_stat('sum')
+        self._ensure_nonempty('sum')
+        return _sum_values(self.values())
 
-    def min(self) -> int | float:
+    def min(self) -> ParamT:
         """Calculate the minimum of parameter values.
 
         Returns
@@ -432,9 +660,10 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.min()
         3
         """
-        return self._calc_stat('min')
+        self._ensure_nonempty('min')
+        return min(self.values())
 
-    def max(self) -> int | float:
+    def max(self) -> ParamT:
         """Calculate the maximum of parameter values.
 
         Returns
@@ -452,7 +681,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.max()
         100
         """
-        return self._calc_stat('max')
+        self._ensure_nonempty('max')
+        return max(self.values())
 
     def mean(self) -> int | float:
         """Calculate the mean of parameter values.
@@ -472,7 +702,8 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.mean()
         29.5
         """
-        return self._calc_stat('mean')
+        self._ensure_nonempty('mean')
+        return statistics.mean(self.values())
 
     def median(self) -> int | float:
         """Calculate the median of parameter values.
@@ -492,9 +723,10 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.median()
         7.5
         """
-        return self._calc_stat('median')
+        self._ensure_nonempty('median')
+        return statistics.median(self.values())
 
-    def median_high(self) -> int | float:
+    def median_high(self) -> ParamT:
         """Calculate the high median of parameter values.
 
         Returns
@@ -512,9 +744,10 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.median_high()
         10
         """
-        return self._calc_stat('median_high')
+        self._ensure_nonempty('median_high')
+        return statistics.median_high(self.values())
 
-    def median_low(self) -> int | float:
+    def median_low(self) -> ParamT:
         """Calculate the low median of parameter values.
 
         Returns
@@ -532,11 +765,12 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         >>> inventory.median_low()
         5
         """
-        return self._calc_stat('median_low')
+        self._ensure_nonempty('median_low')
+        return statistics.median_low(self.values())
 
 
 class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
-    """Custom subclass of `dict` to define parameters with N-dim tuple keys.
+    """Custom mapping data structure to define parameters with N-dim tuple keys.
 
     Requires all keys to be unique tuples of the same length, each containing 'N' scalars (such as
     `int`, `str`, `pd.Timestamp`, etc.) and all values to be `int` or `float`.
@@ -545,8 +779,8 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
     ----------
     mapping : dict or dict-like mapping, optional
         Input data to be encapsulated in the ParamDict.
-    key_names : sequence[str], optional
-        Names to refer to each dimension of N-dim tuple keys - not used internally but solely for
+    key_names : sequence of str, optional
+        Names to refer to each dimension of N-dim tuple keys - not used internally, and solely for
         user reference.
     value_name : str, optional
         Name to refer to parameter values - not used internally, and solely for user reference.
@@ -554,9 +788,14 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
     Raises
     ------
     TypeError
-        If input includes key(s) that are not tuples.
+        If `mapping` is not a dict or dict-like mapping.
+    TypeError
+        If input includes key(s) that are not tuples or tuple key(s) containing non-scalar value(s)
+        (any iterable except string).
     ValueError
         If input includes tuple keys of different lengths.
+    ValueError
+        If input includes tuple keys of length less than 2.
     TypeError
         If input includes values that are not int or float.
 
@@ -583,49 +822,136 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
     {('A', 'B'): 10, ('B', 'C'): 20, ('A', 'C'): 15}
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSetND
-    #     Index-set of N-dim tuple keys.
-
-    __slots__ = ('_key_names', '_value_name')
+    __slots__ = ('_key_names', '_value_name', '_tuplelen', '_index_groups')
 
     def __init__(
         self,
-        mapping: MutableMapping[ElemNDT, ParamT] | None = None,
+        mapping: Mapping[Any, Any] | None = None,
         /,
         *,
-        key_names: Sequence[str] | None = None,
+        key_names: SequenceNotStr[str] | None = None,
         value_name: str | None = None,
     ) -> None:
         self.key_names = key_names
         self.value_name = value_name
+        self._index_groups: dict[tuple[int, ...], IndexGroup[ElemNDT]] = {}
+        self._tuplelen: int | None = None
 
         if mapping is None:
-            mapping = {}
-            self._indexset = cast('IndexSetND[ElemNDT]', IndexSetND(names=self.key_names))
-            """Index-set of N-dim tuple keys."""
+            super().__init__({})
         else:
-            if not isinstance(mapping, abc.MutableMapping):
+            if not isinstance(mapping, abc.Mapping):
                 raise TypeError('input should be a dict or dict-like mapping')
-            try:
-                self._indexset = IndexSetND(mapping, names=self.key_names)
-            except Exception as exc:
-                self._reraise_exc_from_indexset(exc, caller='IndexSetND')
+            if mapping:
+                _check_all_tuples(mapping.keys(), noun='key')
+                self._tuplelen = _check_tuple_len(mapping.keys(), noun='key', cls_1d='ParamDict1D')
+            super().__init__(mapping)
 
-        super().__init__(mapping, indexset=self._indexset)
+    def _validate_keys(self, keys: Collection[Any]) -> None:
+        """Validate new keys before inserting into ``_data``.
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
+        Parameters
+        ----------
+        keys : collection
+            Keys to validate.
+        """
+        _check_all_tuples(keys, noun='key')
+        _check_tuple_len(keys, expected=self._tuplelen, noun='key', cls_1d='ParamDict1D')
 
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
+    def _on_keys_changed(self) -> None:
+        """Handle key insertions or removals."""
+        if self._index_groups:
+            self._index_groups.clear()
+        self._tuplelen = len(next(iter(self._data))) if self._data else None
 
-    def lookup(self, *key: Any) -> ParamT | Literal[0]:
+    @staticmethod
+    def _from_validated(
+        data: dict[ElemNDU, ParamValT],
+        *,
+        key_names: SequenceNotStr[str] | None = None,
+        value_name: str | None = None,
+        tuplelen: int | None = None,
+    ) -> ParamDictND[ElemNDU, ParamValT]:
+        """Construct a ParamDictND directly from pre-validated data.
+
+        Parameters
+        ----------
+        data : dict
+            Validated mapping of uniform N-dim tuple keys to numeric values.
+        key_names : sequence of str, optional
+            Optional dimension names for tuple keys.
+        value_name : str, optional
+            Optional value name.
+        tuplelen : int, optional
+            Arity of tuple keys, inferred from `data` if populated.
+
+        Returns
+        -------
+        ParamDictND
+        """
+        obj = cast('ParamDictND[ElemNDU, ParamValT]', object.__new__(ParamDictND))
+        obj._key_names = (
+            _validate_str_sequence(key_names, 'key_names') if key_names is not None else None
+        )
+        obj.value_name = value_name
+        obj._data = data
+        obj._index_groups = {}
+        obj._tuplelen = len(next(iter(data))) if tuplelen is None and data else tuplelen
+        return obj
+
+    def copy(self) -> ParamDictND[ElemNDT, ParamT]:
+        """Return a shallow copy of the ParamDictND.
+
+        Returns
+        -------
+        ParamDictND
+        """
+        return ParamDictND._from_validated(
+            self._data.copy(),
+            key_names=self._key_names,
+            value_name=self._value_name,
+            tuplelen=self._tuplelen,
+        )
+
+    def __copy__(self) -> ParamDictND[ElemNDT, ParamT]:
+        return self.copy()
+
+    def __getstate__(
+        self,
+    ) -> tuple[dict[ElemNDT, ParamT], list[str] | None, str | None, int | None]:
+        return (self._data, self._key_names, self._value_name, self._tuplelen)
+
+    def __setstate__(
+        self, state: tuple[dict[ElemNDT, ParamT], list[str] | None, str | None, int | None]
+    ) -> None:
+        self._data, self._key_names, self._value_name, self._tuplelen = state
+        self._index_groups = {}
+
+    def __or__(self, other: Mapping[Any, Any]) -> ParamDictND[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, Dict1DMixin):
+            return NotImplemented
+        res: ParamDictND[Any, Any] = self.copy()
+        res.update(other)
+        return res
+
+    def __ror__(self, other: Mapping[Any, Any]) -> ParamDictND[Any, Any]:
+        if not isinstance(other, abc.Mapping) or isinstance(other, Dict1DMixin):
+            return NotImplemented
+        res: ParamDictND[Any, Any] = ParamDictND(
+            other, key_names=self._key_names, value_name=self._value_name
+        )
+        res.update(self._data)
+        return res
+
+    def __ior__(self, other: Mapping[Any, Any]) -> Self:
+        if not isinstance(other, abc.Mapping) or isinstance(other, Dict1DMixin):
+            return NotImplemented
+        self.update(other)
+        return self
+
+    def lookup(
+        self: ParamDictND[tuple[Unpack[Ts]], ParamT], *key: Unpack[Ts]
+    ) -> ParamT | Literal[0]:
         """Get the parameter value for the specified key, or zero if it is not found.
 
         Parameters
@@ -636,6 +962,15 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         -------
         int or float
 
+        Raises
+        ------
+        LookupError
+            If the ParamDictND is empty.
+        TypeError
+            If the key includes non-scalar(s).
+        ValueError
+            If the key length is not the same as that of N-dim tuple keys.
+
         Examples
         --------
         >>> demand = ParamDictND({('A', 'B'): 10, ('B', 'C'): 20, ('A', 'C'): 15, ('C', 'A'): 16})
@@ -644,38 +979,201 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.lookup('B', 'A')
         0
         """
-        if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
-            raise TypeError('lookup key must be scalars (no iterables except string)')
-        if len(key) != self._indexset._tuplelen:
-            raise ValueError('lookup key length must be the same as that of N-dim tuple keys')
-        return super().get(cast('ElemNDT', key), 0)
+        return DictNDMixin[tuple[Unpack[Ts]], ParamT].lookup(self, *key)
 
-    def _calc_stat(self, *pattern: Any, stat_func: str) -> int | float:
-        """Calculate a statistic with all parameter values or a subset based on wildcard pattern.
-
-        Supports sum, min, max, and any statistical function provided in the `statistics` module of
-        the standard library.
+    @classmethod
+    def from_series(
+        cls,
+        series: pd.Series[ParamValT],
+        *,
+        key_names: SequenceNotStr[str] | None = None,
+        value_name: str | None = None,
+    ) -> ParamDictND[tuple[Hashable, ...], ParamValT]:
+        """Create a ParamDictND from a MultiIndex pandas Series.
 
         Parameters
         ----------
-        *pattern : Any, optional
-            For subsets, the pattern requires one value for each dimension of the N-dim tuple key.
-            The single-character string ``'*'`` (asterisk) can be used as a wildcard to represent
-            all possible values for a dimension.
-        stat_func : str
-            Either `'sum'`, `'min'`, `'max'` or the name of the statistical function from the
-            `statistics` module of the standard library.
+        series : Series
+            Input pandas Series with a MultiIndex whose tuples form keys and values form parameters.
+        key_names : sequence of str, optional
+            Dimension names for the parameter keys. If not provided, defaults to the Series'
+            `index.names` (as strings) if set, or None.
+        value_name : str, optional
+            Name for the parameter values. If not provided, defaults to the Series' `name`
+            (as str) if set, or None.
 
         Returns
         -------
-        int or float
+        ParamDictND
 
         Raises
         ------
         ValueError
-            If `stat_func` not found in the `statistics` module.
+            If the Series index contains duplicate labels.
+        TypeError
+            If the Series does not have a MultiIndex (multi-level index).
+        TypeError
+            If the Series index contains non-scalar labels (any iterable except string).
+        TypeError
+            If the Series values are not int or float.
+
+        See Also
+        --------
+        ParamDictND.from_dataframe : Create a ParamDictND from DataFrame columns.
+        ParamDict1D.from_series : Create a ParamDict1D from a single-index Series.
+        ParamDict1D.from_dataframe : Create a ParamDict1D from DataFrame columns.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import ParamDictND
+        >>> mi = pd.MultiIndex.from_tuples(
+        ...     [('Delhi', 'Seattle'), ('Delhi', 'Tokyo')],
+        ...     names=['ORI', 'DES'],
+        ... )
+        >>> s = pd.Series([11303, 5836], index=mi, name='DIST')
+        >>> ParamDictND.from_series(s)
+        ParamDictND: (ORI, DES) -> DIST
+        {('Delhi', 'Seattle'): 11303, ('Delhi', 'Tokyo'): 5836}
+        >>> ParamDictND.from_series(s, key_names=['ORIGIN', 'DEST'], value_name='MILES')
+        ParamDictND: (ORIGIN, DEST) -> MILES
+        {('Delhi', 'Seattle'): 11303, ('Delhi', 'Tokyo'): 5836}
+        """
+        if getattr(series.index, 'nlevels', 1) <= 1:
+            raise TypeError(
+                'Single-level index is not supported by ParamDictND; use ParamDict1D.from_series'
+            )
+        if not series.empty:
+            _check_all_tuples(series.index, noun='key')
+            if series.index.has_duplicates:
+                raise ValueError(f'{series.__class__.__name__} has duplicate index-label(s)')
+        if key_names is None:
+            key_names = (
+                None
+                if any(x is None for x in series.index.names)
+                else list(map(str, series.index.names))
+            )
+        if value_name is None and series.name is not None:
+            value_name = str(series.name)
+        # pandas-stubs types Series.to_dict() keys as Hashable even on MultiIndex Series
+        data = cast('dict[tuple[Hashable, ...], ParamValT]', series.to_dict())
+        if any(not cls._is_valid_value_type(v) for v in data.values()):
+            raise TypeError("input mapping's values should be either int or float")
+        tuplelen = series.index.nlevels if data else None
+        return ParamDictND._from_validated(
+            data, key_names=key_names, value_name=value_name, tuplelen=tuplelen
+        )
+
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        *,
+        key_cols: SequenceNotStr[str],
+        value_col: str,
+        key_names: SequenceNotStr[str] | None = None,
+        value_name: str | None = None,
+    ) -> ParamDictND[tuple[Hashable, ...], int | float]:
+        """Create a ParamDictND from key columns and a value column of a pandas DataFrame.
+
+        Parameters
+        ----------
+        df : DataFrame
+            Input pandas DataFrame.
+        key_cols : sequence of str
+            Names of columns to use for parameter key tuples.
+        value_col : str
+            Name of column to use for parameter values.
+        key_names : sequence of str, optional
+            Dimension names for the parameter keys. If not provided, defaults to `key_cols`.
+        value_name : str, optional
+            Name for the parameter values. If not provided, defaults to `value_col`.
+
+        Returns
+        -------
+        ParamDictND
+
+        Raises
+        ------
+        ValueError
+            If `key_cols` contains fewer than two column names.
+        ValueError
+            If the combination of `key_cols` contains duplicate rows.
+        KeyError
+            If any column in `key_cols` or `value_col` is not found in DataFrame columns.
+        TypeError
+            If any column in `key_cols` contains non-scalar values (any iterable except string).
+        TypeError
+            If `value_col` contains values that are not int or float.
+
+        See Also
+        --------
+        ParamDictND.from_series : Create a ParamDictND from a MultiIndex Series.
+        ParamDict1D.from_dataframe : Create a ParamDict1D from DataFrame columns.
+        ParamDict1D.from_series : Create a ParamDict1D from a pandas Series.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import ParamDictND
+        >>> df = pd.DataFrame(
+        ...     {
+        ...         'ORI': ['Delhi', 'Seattle'],
+        ...         'DES': ['Seattle', 'Tokyo'],
+        ...         'DIST': [11303, 7695],
+        ...     }
+        ... )
+        >>> ParamDictND.from_dataframe(df, key_cols=('ORI', 'DES'), value_col='DIST')
+        ParamDictND: (ORI, DES) -> DIST
+        {('Delhi', 'Seattle'): 11303, ('Seattle', 'Tokyo'): 7695}
+        >>> ParamDictND.from_dataframe(
+        ...     df,
+        ...     key_cols=('ORI', 'DES'),
+        ...     value_col='DIST',
+        ...     key_names=['ORIGIN', 'DEST'],
+        ...     value_name='MILES',
+        ... )
+        ParamDictND: (ORIGIN, DEST) -> MILES
+        {('Delhi', 'Seattle'): 11303, ('Seattle', 'Tokyo'): 7695}
+        """
+        cols = list(key_cols)
+        if len(cols) < 2:
+            raise ValueError(
+                '`key_cols` should contain at least two column names for ParamDictND; '
+                'use ParamDict1D.from_dataframe for a single key column'
+            )
+        import pandas as pd
+
+        s = df[value_col].set_axis(pd.MultiIndex.from_frame(df[cols]))
+        k_names = key_names if key_names is not None else list(map(str, cols))
+        v_name = value_name if value_name is not None else value_col
+        return cls.from_series(s, key_names=k_names, value_name=v_name)
+
+    def _stat_values(
+        self, stat_name: str, *pattern: Any, allow_empty_subset: bool = False
+    ) -> Collection[ParamT]:
+        """Return parameter values to aggregate (subset if ``pattern`` is given, else all).
+
+        Parameters
+        ----------
+        stat_name : str
+            Name of the statistic being calculated.
+        *pattern : Any
+            Optional key pattern (with wildcards) selecting a subset of values.
+        allow_empty_subset : bool, default ``False``
+            Whether to return an empty collection instead of raising ``StatisticsError`` when
+            ``pattern`` matches no keys.
+
+        Returns
+        -------
+        Collection of int or float
+            Parameter values to aggregate.
+
+        Raises
+        ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty, or if ``pattern`` matches no keys and
+            `allow_empty_subset` is ``False``.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -683,20 +1181,15 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         ValueError
             If the pattern has no wildcard or all wildcards.
         """
-        self._check_for_calc_stat(stat_func)
-        if stat_func in ('sum', 'min', 'max') and pattern:
-            res: int | float = _builtin_op[stat_func](self.subset_values(*pattern))
-        elif pattern:
-            try:
-                res = getattr(statistics, stat_func)(self.subset_values(*pattern))
-            except statistics.StatisticsError:
-                res = 0
-        else:
-            res = self._calc_stat_all(stat_func)
+        self._ensure_nonempty(stat_name)
+        vals = self._subset_values(*pattern) if pattern else self.values()
+        if not vals and not allow_empty_subset:
+            raise statistics.StatisticsError(
+                f'Cannot calculate `{stat_name}` as no keys matched the pattern'
+            )
+        return vals
 
-        return res
-
-    def sum(self, *pattern: Any) -> int | float:
+    def sum(self, *pattern: Hashable) -> ParamT | Literal[0]:
         """Calculate the sum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -737,9 +1230,10 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.sum('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='sum')
+        vals = self._stat_values('sum', *pattern, allow_empty_subset=True)
+        return _sum_values(vals) if vals else 0
 
-    def min(self, *pattern: Any) -> int | float:
+    def min(self, *pattern: Hashable) -> ParamT:
         """Calculate the minimum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -756,7 +1250,7 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -780,9 +1274,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.min('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='min')
+        return min(self._stat_values('min', *pattern))
 
-    def max(self, *pattern: Any) -> int | float:
+    def max(self, *pattern: Hashable) -> ParamT:
         """Calculate the maximum of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -799,7 +1293,7 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -823,9 +1317,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.max('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='max')
+        return max(self._stat_values('max', *pattern))
 
-    def mean(self, *pattern: Any) -> int | float:
+    def mean(self, *pattern: Hashable) -> int | float:
         """Calculate the mean of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -842,7 +1336,7 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -866,9 +1360,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.mean('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='mean')
+        return statistics.mean(self._stat_values('mean', *pattern))
 
-    def median(self, *pattern: Any) -> int | float:
+    def median(self, *pattern: Hashable) -> int | float:
         """Calculate the median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -885,7 +1379,7 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -909,9 +1403,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.median('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='median')
+        return statistics.median(self._stat_values('median', *pattern))
 
-    def median_high(self, *pattern: Any) -> int | float:
+    def median_high(self, *pattern: Hashable) -> ParamT:
         """Calculate the high median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -928,7 +1422,7 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -952,9 +1446,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.median_high('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='median_high')
+        return statistics.median_high(self._stat_values('median_high', *pattern))
 
-    def median_low(self, *pattern: Any) -> int | float:
+    def median_low(self, *pattern: Hashable) -> ParamT:
         """Calculate the low median of all parameter values or a subset based on wildcard pattern.
 
         Parameters
@@ -971,7 +1465,7 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         Raises
         ------
         StatisticsError
-            If the ParamDict is empty.
+            If the ParamDict is empty or no keys matched the pattern.
         TypeError
             If the pattern includes non-scalar(s).
         ValueError
@@ -995,4 +1489,4 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         >>> demand.median_low('*', 'A')
         16
         """
-        return self._calc_stat(*pattern, stat_func='median_low')
+        return statistics.median_low(self._stat_values('median_low', *pattern))

@@ -4,11 +4,12 @@
 
 """Rich comparison methods of IndexSet1D & IndexSetND."""
 
+import operator
 from copy import deepcopy
 
 import pytest
 
-from opti_extensions import IndexSet1D
+from opti_extensions import IndexSet1D, IndexSetND
 
 
 @pytest.mark.parametrize(
@@ -192,8 +193,38 @@ def test_set_not_ge(request, _left, _right):
 
 
 @pytest.mark.parametrize(
-    'sym_opr',
-    ['__lt__', '__le__', '__eq__', '__ne__', '__gt__', '__ge__'],
+    '_left, right',
+    [
+        ('set1d_01', [0, 1]),
+        ('set1d_01', (0, 1)),
+        ('set1d_01', {0, 1}),
+        ('set1d_01', None),
+        ('setNd_01', [(0, 0), (0, 1)]),
+        ('setNd_01', ((0, 0), (0, 1))),
+        ('setNd_01', {(0, 0), (0, 1)}),
+        ('setNd_01', None),
+    ],
+)
+def test_set_eq_ne_non_indexset_and_membership(request, _left, right):
+    left = request.getfixturevalue(_left)
+    assert not (left == right)
+    assert left != right
+    assert left in [None, right, left]
+
+
+def test_set_eq_ne_different_dims():
+    s1 = IndexSet1D([1, 2])
+    s2 = IndexSetND([(1, 2)])
+    s3 = IndexSetND([(1, 2, 3)])
+    assert not (s1 == s2)
+    assert s1 != s2
+    assert not (s2 == s3)
+    assert s2 != s3
+
+
+@pytest.mark.parametrize(
+    'op',
+    [operator.lt, operator.le, operator.gt, operator.ge],
 )
 @pytest.mark.parametrize(
     '_left, right',
@@ -206,10 +237,21 @@ def test_set_not_ge(request, _left, _right):
         ('setNd_01', {(0, 0), (0, 1)}),
     ],
 )
-def test_set_sym_opr_invalid(request, _left, sym_opr, right):
+def test_set_ord_opr_invalid(request, _left, op, right):
     left = request.getfixturevalue(_left)
     with pytest.raises(TypeError):
-        getattr(left, sym_opr)(right)
+        op(left, right)
+
+
+@pytest.mark.parametrize(
+    'op',
+    [operator.lt, operator.le, operator.gt, operator.ge],
+)
+def test_setNd_ord_diff_arity_valerr(op):
+    s2 = IndexSetND([(0, 0)])
+    s3 = IndexSetND([(0, 0, 0)])
+    with pytest.raises(ValueError):
+        op(s2, s3)
 
 
 @pytest.mark.parametrize(

@@ -201,14 +201,15 @@ def test_squeeze_empty():
 
 
 @pytest.mark.parametrize(
-    'indices', [(0.0,), (int,), ([1],), ({1, 2},), (0.0, 0.0), (1, 0.0), (1, int)]
+    'indices',
+    [(0.0,), (int,), ([1],), ({1, 2},), (0.0, 0.0), (1, 0.0), (1, int), (True,), (False,)],
 )
 def test_squeeze_indices_typeerr(input, indices):
     with pytest.raises(TypeError):
         input.squeeze(*indices)
 
 
-@pytest.mark.parametrize('indices', [(), (0, 1)])
+@pytest.mark.parametrize('indices', [(), (0, 1), (0, 0), (1, 1)])
 def test_squeeze_values_invalid_values(indices):
     ts = IndexSetND(range(2), range(2))
     with pytest.raises(ValueError):

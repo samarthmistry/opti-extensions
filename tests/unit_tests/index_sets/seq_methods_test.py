@@ -36,6 +36,22 @@ def test_set_contains_not(request, _input, value):
 
 
 @pytest.mark.parametrize(
+    '_input, value, expected',
+    [
+        ('set1d_emp', 0, 0),
+        ('set1d_012', 0, 1),
+        ('set1d_012', 9, 0),
+        ('setNd_emp', (0, 0), 0),
+        ('setNd_012', (0, 0), 1),
+        ('setNd_012', (0, 9), 0),
+    ],
+)
+def test_set_count(request, _input, value, expected):
+    input = request.getfixturevalue(_input)
+    assert input.count(value) == expected
+
+
+@pytest.mark.parametrize(
     '_input, expected',
     [
         ('set1d_emp', 0),
@@ -78,6 +94,13 @@ def test_set_index_valueerror(request, _input, elem):
     input = request.getfixturevalue(_input)
     with pytest.raises(ValueError):
         input.index(elem)
+
+
+def test_set_index_slice_miss_valueerror(set1d_012, setNd_012):
+    with pytest.raises(ValueError):
+        set1d_012.index(0, 1, 3)
+    with pytest.raises(ValueError):
+        setNd_012.index((0, 0), 1, 3)
 
 
 @pytest.mark.parametrize(
@@ -126,7 +149,7 @@ def test_set1d_append_elem_nonscalar(set1d_01, value):
         set1d_01.append(value)
 
 
-@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0])
+@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0, ([0, 1], 2), ((0, 1), 2)])
 def test_tupleset_append_elem_nontuple(setNd_01, value):
     with pytest.raises(TypeError), assert_not_mutated(setNd_01):
         setNd_01.append(value)
@@ -141,6 +164,8 @@ def test_tupleset_append_elem_difflen(setNd_01, value):
 @pytest.mark.parametrize(
     '_input, values, expected',
     [
+        ('set1d_emp', [], IndexSet1D()),
+        ('set1d_01', [], IndexSet1D([0, 1])),
         ('set1d_emp', [8, 9], IndexSet1D([8, 9])),
         ('set1d_01', [8, 9], IndexSet1D([0, 1, 8, 9])),
         ('set1d_emp', IndexSet1D([8, 9]), IndexSet1D([8, 9])),
@@ -151,6 +176,8 @@ def test_tupleset_append_elem_difflen(setNd_01, value):
         ('set1d_01', {8, 9}, IndexSet1D([0, 1, 8, 9])),
         ('set1d_01', 'ABC', IndexSet1D([0, 1, 'A', 'B', 'C'])),
         ('set1d_01', [9.0], IndexSet1D([0, 1, 9.0])),
+        ('setNd_emp', [], IndexSetND()),
+        ('setNd_01', [], IndexSetND([(0, 0), (0, 1)])),
         ('setNd_emp', IndexSetND([(0, 8), (0, 9)]), IndexSetND([(0, 8), (0, 9)])),
         ('setNd_01', IndexSetND([(0, 8), (0, 9)]), IndexSetND([(0, 0), (0, 1), (0, 8), (0, 9)])),
         ('setNd_emp', [(0, 8), (0, 9)], IndexSetND([(0, 8), (0, 9)])),
@@ -217,6 +244,8 @@ def test_set1d_extend_elem_nonscalar(set1d_01, value):
         [[2, 3], 9],
         'XY',
         [5.0, 6.0],
+        [((0, 1), 2), (0, 9)],
+        [([0, 1], 2), (0, 9)],
     ],
 )
 def test_tupleset_extend_elem_nontuple(setNd_01, value):
@@ -236,16 +265,26 @@ def test_tupleset_extend_elem_difflen(setNd_01, value):
         setNd_01.extend(value)
 
 
+class _CustomIndex:
+    def __init__(self, idx: int) -> None:
+        self._idx = idx
+
+    def __index__(self) -> int:
+        return self._idx
+
+
 @pytest.mark.parametrize(
     '_input, index, value, expected',
     [
         ('set1d_012', 0, 9, IndexSet1D([9, 0, 1, 2])),
+        ('set1d_012', _CustomIndex(0), 9, IndexSet1D([9, 0, 1, 2])),
         ('set1d_012', 2, 9, IndexSet1D([0, 1, 9, 2])),
         ('set1d_012', -1, 9, IndexSet1D([0, 1, 9, 2])),
         ('set1d_012', -3, 9, IndexSet1D([9, 0, 1, 2])),
         ('set1d_012', 9, 9, IndexSet1D([0, 1, 2, 9])),
         ('set1d_012', -9, 9, IndexSet1D([9, 0, 1, 2])),
         ('setNd_012', 0, (0, 9), IndexSetND([(0, 9), (0, 0), (0, 1), (0, 2)])),
+        ('setNd_012', _CustomIndex(0), (0, 9), IndexSetND([(0, 9), (0, 0), (0, 1), (0, 2)])),
         ('setNd_012', 2, (0, 9), IndexSetND([(0, 0), (0, 1), (0, 9), (0, 2)])),
         ('setNd_012', -1, (0, 9), IndexSetND([(0, 0), (0, 1), (0, 9), (0, 2)])),
         ('setNd_012', -3, (0, 9), IndexSetND([(0, 9), (0, 0), (0, 1), (0, 2)])),
@@ -300,7 +339,7 @@ def test_set1d_insert_elem_nonscalar(set1d_01, value):
         set1d_01.insert(0, value)
 
 
-@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0])
+@pytest.mark.parametrize('value', [[2, 3], 'X', 5.0, ([0, 1], 2), ((0, 1), 2)])
 def test_tupleset_insert_elem_nontuple(setNd_01, value):
     with pytest.raises(TypeError), assert_not_mutated(setNd_01):
         setNd_01.insert(0, value)
@@ -350,9 +389,11 @@ def test_set_remove_valueerr(request, _input, value):
     '_input, index, expected',
     [
         ('set1d_012', 0, 0),
+        ('set1d_012', _CustomIndex(0), 0),
         ('set1d_012', -1, 2),
         ('set1d_012', 1, 1),
         ('setNd_012', 0, (0, 0)),
+        ('setNd_012', _CustomIndex(0), (0, 0)),
         ('setNd_012', -1, (0, 2)),
         ('setNd_012', 1, (0, 1)),
     ],
@@ -393,3 +434,18 @@ def test_set_clear_output_pass(request, _input, _expected):
     expected = request.getfixturevalue(_expected)
     input.clear()
     assert_sets_same(input, expected)
+
+
+def test_tupleset_empty_exception_atomicity():
+    s = IndexSetND()
+    with pytest.raises(TypeError), assert_not_mutated(s):
+        s.append(([1], [2]))
+    with pytest.raises(TypeError), assert_not_mutated(s):
+        s.insert(int, (1, 2))
+    with pytest.raises(ValueError), assert_not_mutated(s):
+        s.extend([(1, 2), (1, 2)])
+    with pytest.raises(ValueError), assert_not_mutated(s):
+        s[:] = [(1, 2), (1, 2)]
+
+    s.append((1, 2, 3))
+    assert_sets_same(s, IndexSetND([(1, 2, 3)]))

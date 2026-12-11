@@ -50,6 +50,8 @@ def test_to_indexset_pass(input, expected):
     [
         (pd.Series(range(3)), None, 'name'),
         (pd.Series(range(3), name='ABC'), 'ABC', 'name'),
+        (pd.DataFrame(['WH-A', 'WH-B']), '0', 'name'),
+        (pd.DataFrame(['WH-A', 'WH-B'], columns=[None]), None, 'name'),
         (pd.DataFrame({'ABC': (0, 1, 2)}), 'ABC', 'name'),
         (pd.DataFrame({'A': (0, 1, 2), 'B': ('X', 'Y', 'Z')}), ['A', 'B'], 'names'),
         (pd.Series(range(3), name='VAL').rename_axis(['IDX'], axis=0).index, 'IDX', 'name'),
@@ -74,19 +76,26 @@ def test_to_indexset_name(input, name, attrname):
 
 
 @pytest.mark.parametrize(
-    'input',
+    'input, expected, meta_attr, expected_meta',
     [
-        pd.Series(name='EMP'),
-        pd.DataFrame(columns=['EMP']),
-        pd.DataFrame(columns=['EMP1', 'EMP2']),
-        pd.Series(name='EMP').index,
-        pd.DataFrame(columns=['EMP']).index,
-        pd.DataFrame().columns,
+        (pd.Series(name='EMP'), IndexSet1D(), 'name', 'EMP'),
+        (pd.DataFrame(columns=['EMP']), IndexSet1D(), 'name', 'EMP'),
+        (pd.DataFrame(columns=['EMP1', 'EMP2']), IndexSetND(), 'names', ['EMP1', 'EMP2']),
+        (pd.Series(name='EMP').index, IndexSet1D(), 'name', None),
+        (pd.DataFrame(columns=['EMP']).index, IndexSet1D(), 'name', None),
+        (pd.DataFrame().columns, IndexSet1D(), 'name', None),
     ],
 )
-def test_to_indexset_emp_valerr(input):
-    with pytest.raises(ValueError):
-        input.opti.to_indexset()
+def test_to_indexset_emp_pass(input, expected, meta_attr, expected_meta):
+    res = input.opti.to_indexset()
+    assert list(res) == list(expected)
+    assert type(res) is type(expected)
+    assert getattr(res, meta_attr) == expected_meta
+
+
+def test_to_indexset_empty_0col_df_valerr():
+    with pytest.raises(ValueError, match='no columns'):
+        pd.DataFrame().opti.to_indexset()
 
 
 @pytest.mark.parametrize(

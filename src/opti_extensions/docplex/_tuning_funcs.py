@@ -4,17 +4,22 @@
 
 """Tuning tool functionality."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 from io import TextIOBase
 from operator import attrgetter
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 from docplex.mp.model import Model
 from docplex.mp.params.parameters import Parameter
 from docplex.mp.utils import DOcplexException
 
+from .._typing import SupportsWrite
 
-def get_name(parameter: Any) -> str:
+
+def _get_name(parameter: Any) -> str:
     """Get name of the parameter in the form a string.
 
     Parameters
@@ -39,7 +44,7 @@ def _tune(
     input: Model | list[str],
     /,
     *,
-    log_output: bool | str | TextIO | None = True,
+    log_output: bool | str | SupportsWrite | None = True,
     overall_timelimit_sec: int | float | str | None = None,
     tuning_timelimit_sec: int | float | str | None = None,
     overall_timelimit_det: int | float | str | None = None,
@@ -47,13 +52,13 @@ def _tune(
     display_level: int | None = None,
     measure: int | None = None,
     repeat: int | None = None,
-    fixed_params_and_values: dict[str, int | float | bool | str] | None = None,
+    fixed_params_and_values: Mapping[str, int | float | bool | str] | None = None,
 ) -> dict[str, int | float]:
     """Run the CPLEX tuning tool for a DOcplex model or a batch of models (stored as files).
 
     Parameters
     ----------
-    input : docplex.mp.model.Model or list[str]
+    input : docplex.mp.model.Model or list of str
         Either the DOcplex model or list of filepaths of the models to be tuned.
     log_output : bool or str or stream object, optional
         Log output switch, in one of the following forms:
@@ -87,7 +92,7 @@ def _tune(
     repeat : int, optional
         Number of times tuning is to be repeated on reordered versions of a given model. Only
         applicable when tuning a single model. Corresponds to the CPLEX parameter `tune.repeat`.
-    fixed_params_and_values : dict, optional
+    fixed_params_and_values : Mapping or dict, optional
         Set of parameters and their values that should be respected by the tuning tool, in form of a
         dict having parameter names (as str such as 'lpmethod', 'mip.limits.cutpasses', etc.) as
         keys and parameter values as values. Default is ``None``.
@@ -110,7 +115,11 @@ def _tune(
         overall_timelimit_sec, tuning_timelimit_sec, overall_timelimit_det, tuning_timelimit_det,
         display_level, measure, repeat.
     ValueError
-        If an invalid parameter or value is specified is fixed_params_and_values.
+        If an invalid parameter or value is specified in fixed_params_and_values.
+    TypeError
+        If `log_output` is not a bool or str or stream object.
+    TypeError
+        If `fixed_params_and_values` is not a Mapping or dict.
     """
     # Validation checks
     if isinstance(log_output, str) and log_output in ('1', '0'):
@@ -131,34 +140,36 @@ def _tune(
         )
     if fixed_params_and_values is None:
         fixed_params_and_values = {}
-    if not isinstance(fixed_params_and_values, dict):
-        raise TypeError('`fixed_params_and_values` should be a dict')
+    if not isinstance(fixed_params_and_values, Mapping):
+        raise TypeError('`fixed_params_and_values` should be a Mapping or dict')
 
     # Process input
-    match input:
-        case Model():
-            batch_mode = False
-            model = input
-            # Register prior state so it can be restored post-tuning
-            prior_log_output = model.log_output
-            prior_params = {
-                get_name(param): param.get()
-                for param in model.parameters.generate_nondefault_params()
-            }
-            model.parameters.reset_all()
-        case list():
-            batch_mode = True
-            model = Model()  # Dummy model to be used as proxy for accessing CPLEX env
+    prior_log_output: Any = None
+    prior_params: dict[str, Any] = {}
+    stream: Any = None
+    if isinstance(input, list):
+        batch_mode = True
+        model = Model()  # Dummy model to be used as proxy for accessing CPLEX env
+    else:
+        batch_mode = False
+        model = input
+        # Register prior state so it can be restored post-tuning
+        prior_log_output = model.log_output
+        prior_params = {
+            _get_name(param): param.get() for param in model.parameters.generate_nondefault_params()
+        }
+        model.parameters.reset_all()
 
     # Set params in the DOcplex model for the tuning tool
+    model_params: Any = model.parameters
     tuning_args = {
-        'overall_timelimit_sec': (overall_timelimit_sec, model.parameters.timelimit),
-        'tuning_timelimit_sec': (tuning_timelimit_sec, model.parameters.tune.timelimit),
-        'overall_timelimit_det': (overall_timelimit_det, model.parameters.dettimelimit),
-        'tuning_timelimit_det': (tuning_timelimit_det, model.parameters.tune.dettimelimit),
-        'display_level': (display_level, model.parameters.tune.display),
-        'measure': (measure, model.parameters.tune.measure),
-        'repeat': (repeat, model.parameters.tune.repeat),
+        'overall_timelimit_sec': (overall_timelimit_sec, model_params.timelimit),
+        'tuning_timelimit_sec': (tuning_timelimit_sec, model_params.tune.timelimit),
+        'overall_timelimit_det': (overall_timelimit_det, model_params.dettimelimit),
+        'tuning_timelimit_det': (tuning_timelimit_det, model_params.tune.dettimelimit),
+        'display_level': (display_level, model_params.tune.display),
+        'measure': (measure, model_params.tune.measure),
+        'repeat': (repeat, model_params.tune.repeat),
     }
     tuning_params = {}
     for arg_name, (arg_val, param) in tuning_args.items():
@@ -167,13 +178,13 @@ def _tune(
                 param.set(arg_val)
             except (ValueError, DOcplexException):
                 raise ValueError(f'Value {arg_val} for `{arg_name}` is invalid') from None
-        tuning_params[get_name(param)] = param.get()
+        tuning_params[_get_name(param)] = param.get()
 
     # Sync DOcplex model params with the underlying CPLEX engine
     model.apply_parameters()
 
     # Access the underlying CPLEX engine through legacy API
-    cplex = model.get_cplex()
+    cplex: Any = model.get_cplex()
 
     # Fixed params to be set directly in the CPLEX engine
     if fixed_params_and_values:
@@ -234,7 +245,7 @@ def _tune(
     # Exclude from coverage since there's no clear way to deterministically test the tuning tool
     # across multiple CPLEX versions. Also, it's not critical as it's only populating a dict.
     for param, param_value in cplex.parameters.get_changed():  # pragma: no cover
-        param_name = get_name(param)
+        param_name = _get_name(param)
         if param_name not in fixed_params_and_values and param_name not in tuning_params:
             improving_params_and_values[param_name] = param_value
 
@@ -276,14 +287,14 @@ def _tune(
 def tune(
     model: Model,
     *,
-    log_output: bool | str | TextIO | None = True,
+    log_output: bool | str | SupportsWrite | None = True,
     overall_timelimit_sec: int | float | str | None = None,
     tuning_timelimit_sec: int | float | str | None = None,
     overall_timelimit_det: int | float | str | None = None,
     tuning_timelimit_det: int | float | str | None = None,
     display_level: int | None = None,
     repeat: int | None = None,
-    fixed_params_and_values: dict[str, int | float | bool | str] | None = None,
+    fixed_params_and_values: Mapping[str, int | float | bool | str] | None = None,
 ) -> dict[str, int | float]:
     """Run tuning tests on a DOcplex model to search for performance-improving parameter settings.
 
@@ -323,7 +334,7 @@ def tune(
     repeat : int, optional
         Number of times tuning is to be repeated on reordered versions of a given model. Corresponds
         to the CPLEX parameter `tune.repeat`.
-    fixed_params_and_values : dict, optional
+    fixed_params_and_values : Mapping or dict, optional
         Set of parameters and their values that should be respected by the tuning tool, in form of a
         dict having parameter names (as str such as 'lpmethod', 'mip.limits.cutpasses', etc.) as
         keys and parameter values as values. Default is ``None``.
@@ -346,7 +357,13 @@ def tune(
         overall_timelimit_sec, tuning_timelimit_sec, overall_timelimit_det, tuning_timelimit_det,
         display_level, repeat.
     ValueError
-        If an invalid parameter or value is specified is fixed_params_and_values.
+        If an invalid parameter or value is specified in fixed_params_and_values.
+    TypeError
+        If `model` is not a DOcplex model.
+    TypeError
+        If `log_output` is not a bool or str or stream object.
+    TypeError
+        If `fixed_params_and_values` is not a Mapping or dict.
 
     See Also
     --------
@@ -374,14 +391,14 @@ def tune(
 
 def batch_tune(
     *model_files: str,
-    log_output: bool | str | TextIO | None = True,
+    log_output: bool | str | SupportsWrite | None = True,
     overall_timelimit_sec: int | float | str | None = None,
     tuning_timelimit_sec: int | float | str | None = None,
     overall_timelimit_det: int | float | str | None = None,
     tuning_timelimit_det: int | float | str | None = None,
     display_level: int | None = None,
     measure: int | None = None,
-    fixed_params_and_values: dict[str, int | float | bool | str] | None = None,
+    fixed_params_and_values: Mapping[str, int | float | bool | str] | None = None,
 ) -> dict[str, int | float]:
     """Run tuning tests on a batch of models to search for performance-improving parameter settings.
 
@@ -421,7 +438,7 @@ def batch_tune(
         parameter `tune.display`.
     measure : int, optional
         Measure for evaluating progress. Corresponds to the CPLEX parameter `tune.measure`.
-    fixed_params_and_values : dict, optional
+    fixed_params_and_values : Mapping or dict, optional
         Set of parameters and their values that should be respected by the tuning tool, in form of a
         dict having parameter names (as str such as 'lpmethod', 'mip.limits.cutpasses', etc.) as
         keys and parameter values as values. Default is ``None``.
@@ -446,7 +463,13 @@ def batch_tune(
         overall_timelimit_sec, tuning_timelimit_sec, overall_timelimit_det, tuning_timelimit_det,
         display_level, measure.
     ValueError
-        If an invalid parameter or value is specified is fixed_params_and_values.
+        If an invalid parameter or value is specified in fixed_params_and_values.
+    TypeError
+        If any of the model files is a DOcplex model or its path is not a string.
+    TypeError
+        If `log_output` is not a bool or str or stream object.
+    TypeError
+        If `fixed_params_and_values` is not a Mapping or dict.
 
     See Also
     --------

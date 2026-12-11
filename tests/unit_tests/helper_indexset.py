@@ -33,6 +33,7 @@ def assert_sets_same(first, second):
     """
     assert first._list == second._list
     assert first._set == second._set
+    assert getattr(first, '_tuplelen', None) == getattr(second, '_tuplelen', None)
 
 
 @contextmanager

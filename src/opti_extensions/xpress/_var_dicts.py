@@ -6,45 +6,62 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from collections.abc import Hashable, Mapping
+from typing import Any, Literal, final
 
 import xpress as xp
+from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin
-from .._index_sets import Elem1DT, ElemNDT, ElemT, IndexSet1D, IndexSetBase, IndexSetND
-from .._param_dicts import ParamDict1D, ParamDictND, ParamT
-from .._var_dict_base import VarDictBase, _validate_for_dot_1d, _validate_for_dot_Nd
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
+from .._param_dicts import ParamDict1D, ParamDictND
+from .._typing import (
+    Elem1DT,
+    ElemNDT,
+    ElemT,
+    ParamT,
+    Ts,
+)
+from .._var_dict_base import (
+    VarDictBase,
+    VarDictNDMixin,
+    _iter_dot_pairs,
+    _validate_for_dot_1d,
+    _validate_for_dot_Nd,
+)
 
-if TYPE_CHECKING:
-    from .._misc_types import MinimalRepresentationPrinter
 
-VarT = TypeVar('VarT', bound=xp.var)
-
-
-class VarDictCore(VarDictBase[ElemT, VarT]):
-    """Base class for custom subclasses of `dict` to define xpress problem variables.
+class VarDictCore(VarDictBase[ElemT, xp.var]):
+    """Base class for custom mappings to define xpress problem variables.
 
     Provides runtime type checks to ensure variables are `xpress.var` objects.
 
     Parameters
     ----------
-    xp_var_dict : dict
-        Dictionary of variable objects associated with the xpress problem.
+    xp_var_dict : dict or VarDict
+        Mapping of variable objects associated with the xpress problem.
     indexset : IndexSetBase
-        Keys of dictionary encapsulated in an IndexSet.
+        Keys of mapping encapsulated in an IndexSet.
     problem : xpress.problem
         Xpress problem associated with the variable objects.
     vartype : int
         Variable type for new variable (`xpress.continuous`, `xpress.binary`, `xpress.integer`,
         `xpress.semicontinuous`, `xpress.semiinteger`, or `xpress.partiallyinteger`).
+
+    Raises
+    ------
+    TypeError
+        If `xp_var_dict` is not a dict or VarDict, or if any value is not an `xpress.var` object.
+    ValueError
+        If `xp_var_dict` is empty, or if the elements of `indexset` and the keys of `xp_var_dict`
+        are not the same.
     """
 
     __slots__ = ('_problem', '_vartype')
 
     def __init__(
         self,
-        xp_var_dict: dict[ElemT, VarT],
+        xp_var_dict: Mapping[ElemT, xp.var],
         /,
         *,
         indexset: IndexSetBase[ElemT],
@@ -79,15 +96,22 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
         return self._vartype
 
     @staticmethod
-    def _validate_xp_var_dict(xp_var_dict: dict[ElemT, VarT]) -> None:
-        """Validate that the input is a populated dict of xpress variables.
+    def _validate_xp_var_dict(xp_var_dict: Mapping[ElemT, xp.var]) -> None:
+        """Validate that the input is a populated dict or VarDict of xpress variables.
 
         Parameters
         ----------
-        xp_var_dict : dict
-            Input dictionary for VarDict.
+        xp_var_dict : dict or VarDict
+            Input mapping for VarDict.
+
+        Raises
+        ------
+        TypeError
+            If the input is not a dict or VarDict, or if any value is not an xpress variable.
+        ValueError
+            If the input is empty.
         """
-        if not isinstance(xp_var_dict, dict):
+        if not isinstance(xp_var_dict, (dict, VarDictBase)):
             raise TypeError('input should be a dict')
         if not xp_var_dict:
             raise ValueError('dict should be populated')
@@ -95,56 +119,24 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
             raise TypeError('dict values should be xpress.var objects')
 
 
-class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
-    """Custom subclasses of `dict` to define xpress problem variables with 1-dim scalar keys.
+@final
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, xp.var]):
+    """Custom mappings to define xpress problem variables with 1-dim scalar keys.
 
-    Parameters
-    ----------
-    xp_var_dict : dict
-        Dictionary of variable objects from xpress.
-    indexset : IndexSet1D
-        Keys of dictionary encapsulated in IndexSet1D.
-    problem : xpress.problem
-        Xpress problem associated with the variable objects.
-    vartype : int
-        Variable type for new variable (`xpress.continuous`, `xpress.binary`, `xpress.integer`,
-        `xpress.semicontinuous`, `xpress.semiinteger`, or `xpress.partiallyinteger`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDict1D`` is built through
+    :func:`opti_extensions.xpress.addVariables`.
     """
-
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSet1D
-    #     Index-set of keys.
 
     __slots__ = ('_key_name', '_value_name')
 
-    def __init__(
-        self,
-        xp_var_dict: dict[Elem1DT, VarT],
-        indexset: IndexSet1D[Elem1DT],
-        /,
-        *,
-        problem: xp.problem,
-        vartype: int,
-        value_name: str | None = None,
-    ) -> None:
-        self.key_name = indexset.name
-        self.value_name = value_name
-
-        super().__init__(xp_var_dict, indexset=indexset, problem=problem, vartype=vartype)
-
-    def __new__(
-        cls,
-        xp_var_dict: dict[Elem1DT, VarT],
-        indexset: IndexSet1D[Elem1DT],
-        /,
-        *,
-        problem: xp.problem,
-        vartype: int,
-        value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    @deprecated(
+        'This class is not meant to be instantiated; VarDict1D is built through the '
+        'opti_extensions.xpress.addVariables function',
+        category=None,
+    )
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDict1D[Elem1DT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDict1D is built through the '
             'opti_extensions.xpress.addVariables function'
@@ -153,32 +145,24 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
     @classmethod
     def _create(
         cls,
-        xp_var_dict: dict[Elem1DT, VarT],
+        xp_var_dict: Mapping[Elem1DT, xp.var],
         indexset: IndexSet1D[Elem1DT],
         /,
         *,
         problem: xp.problem,
         vartype: int,
         value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    ) -> VarDict1D[Elem1DT]:
         # Private method to construct VarDict1D
-        instance = super().__new__(cls)
-        cls.__init__(
-            instance, xp_var_dict, indexset, problem=problem, vartype=vartype, value_name=value_name
+        instance = object.__new__(cls)
+        instance.key_name = indexset.name
+        instance.value_name = value_name
+        VarDictCore[Elem1DT].__init__(
+            instance, xp_var_dict, indexset=indexset, problem=problem, vartype=vartype
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self, key: Elem1DT) -> VarT | Literal[0]:
+    def lookup(self, key: Elem1DT) -> xp.var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -216,9 +200,9 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         >>> node_select.lookup('Z')
         0
         """
-        return super().get(key, 0)
+        return super().lookup(key)
 
-    def sum(self) -> xp.expression:
+    def sum(self) -> xp.Expression:
         """Sum all variables in an expression.
 
         Returns
@@ -249,9 +233,9 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         >>> node_select.sum()
         node-select(A) + node-select(B) + node-select(C)
         """
-        return xp.Sum(self)
+        return xp.Sum(list(self.values()))
 
-    def sum_squares(self) -> xp.expression:
+    def sum_squares(self) -> xp.Expression:
         """Sum squares of all variables in an expression.
 
         Returns
@@ -284,14 +268,14 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         """
         return xp.Sum(v**2 for v in self.values())
 
-    def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> xp.expression:
+    def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.Expression:
         """Sum the products of variables with corresponding coef from ParamDict1D, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDict1D.
+        Skips keys not found in the ParamDict1D (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          xp.Sum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          xp.Sum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -300,12 +284,12 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
 
         Returns
         -------
-        xp.expression
+        xpress.expression
 
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDict1D.
+            If the paramdict is not an instance of ParamDict1D.
 
         Notes
         -----
@@ -350,63 +334,37 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         100 * node-select(A) + 200 * node-select(B)
         """
         _validate_for_dot_1d(paramdict)
-        return xp.Sum(paramdict.get(k, 0) * v for k, v in self.items())
+        return xp.Sum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.Expression:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.Expression:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
 
-class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
-    """Custom subclasses of `dict` to define xpress problem variables with N-dim tuple keys.
+@final
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, xp.var]):
+    """Custom mappings to define xpress problem variables with N-dim tuple keys.
 
-    Parameters
-    ----------
-    xp_var_dict : dict
-        Dictionary of variable objects from xpress.
-    indexset : IndexSetND
-        Keys of dictionary encapsulated in IndexSetND.
-    problem : xpress.problem
-        Xpress problem associated with the variable objects.
-    vartype : int
-        Variable type for new variable (`xpress.continuous`, `xpress.binary`, `xpress.integer`,
-        `xpress.semicontinuous`, `xpress.semiinteger`, or `xpress.partiallyinteger`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDictND`` is built through
+    :func:`opti_extensions.xpress.addVariables`.
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSetND
-    #     Index-set of keys.
+    __slots__ = ('_key_names', '_value_name', '_tuplelen', '_index_groups', '_value_groups')
 
-    __slots__ = ('_key_names', '_value_name')
-
-    def __init__(
-        self,
-        xp_var_dict: dict[ElemNDT, VarT],
-        indexset: IndexSetND[ElemNDT],
-        /,
-        *,
-        problem: xp.problem,
-        vartype: int,
-        value_name: str | None = None,
-    ) -> None:
-        self.key_names = indexset.names
-        self.value_name = value_name
-
-        super().__init__(xp_var_dict, indexset=indexset, problem=problem, vartype=vartype)
-
-    def __new__(
-        cls,
-        xp_var_dict: dict[ElemNDT, VarT],
-        indexset: IndexSetND[ElemNDT],
-        /,
-        *,
-        problem: xp.problem,
-        vartype: int,
-        value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    @deprecated(
+        'This class is not meant to be instantiated; VarDictND is built through the '
+        'opti_extensions.xpress.addVariables function',
+        category=None,
+    )
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDictND[ElemNDT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDictND is built through the '
             'opti_extensions.xpress.addVariables function'
@@ -415,32 +373,27 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
     @classmethod
     def _create(
         cls,
-        xp_var_dict: dict[ElemNDT, VarT],
+        xp_var_dict: Mapping[ElemNDT, xp.var],
         indexset: IndexSetND[ElemNDT],
         /,
         *,
         problem: xp.problem,
         vartype: int,
         value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    ) -> VarDictND[ElemNDT]:
         # Private method to construct VarDictND
-        instance = super().__new__(cls)
-        cls.__init__(
-            instance, xp_var_dict, indexset, problem=problem, vartype=vartype, value_name=value_name
+        instance = object.__new__(cls)
+        instance.key_names = indexset.names
+        instance.value_name = value_name
+        instance._tuplelen = indexset._tuplelen
+        instance._index_groups = {}
+        instance._value_groups = {}
+        VarDictCore[ElemNDT].__init__(
+            instance, xp_var_dict, indexset=indexset, problem=problem, vartype=vartype
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self, *key: Any) -> VarT | Literal[0]:
+    def lookup(self: VarDictND[tuple[Unpack[Ts]]], *key: Unpack[Ts]) -> xp.var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -450,6 +403,13 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         Returns
         -------
         xpress.var or ``0``
+
+        Raises
+        ------
+        TypeError
+            If the key includes non-scalar(s).
+        ValueError
+            If the key length is not the same as that of N-dim tuple keys.
 
         Examples
         --------
@@ -478,13 +438,9 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         >>> arc_flow.lookup('X', 'Y')
         0
         """
-        if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
-            raise TypeError('lookup key must be scalars (no iterables except string)')
-        if len(key) != self._indexset._tuplelen:
-            raise ValueError('lookup key length must be the same as that of N-dim tuple keys')
-        return super().get(cast('ElemNDT', key), 0)
+        return VarDictNDMixin[tuple[Unpack[Ts]], xp.var].lookup(self, *key)
 
-    def sum(self, *pattern: Any) -> xp.expression:
+    def sum(self, *pattern: Hashable) -> xp.Expression:
         """Sum all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -542,10 +498,10 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         0
         """
         if pattern:
-            return xp.Sum(self.subset_values(*pattern))
-        return xp.Sum(self)
+            return xp.Sum(self._get_matched_values(*pattern))
+        return xp.Sum(list(self.values()))
 
-    def sum_squares(self, *pattern: Any) -> xp.expression:
+    def sum_squares(self, *pattern: Hashable) -> xp.Expression:
         """Sum squares of all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -603,17 +559,17 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         0
         """
         if pattern:
-            return xp.Sum(v**2 for v in self.subset_values(*pattern))
+            return xp.Sum(v**2 for v in self._get_matched_values(*pattern))
         return xp.Sum(v**2 for v in self.values())
 
-    def dot(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> xp.expression:
+    def dot(self, paramdict: ParamDictND[Any, ParamT]) -> xp.Expression:
         """Sum the products of variables with corresponding coef from ParamDictND, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDictND.
+        Skips keys not found in the ParamDictND (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          xp.Sum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          xp.Sum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -623,12 +579,12 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
 
         Returns
         -------
-        xp.expression
+        xpress.expression
 
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDictND.
+            If the paramdict is not an instance of ParamDictND.
         ValueError
             If the paramdict does not have tuple keys of same length as VarDictND.
 
@@ -674,9 +630,15 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         >>> arc_flow @ cost
         10 * arc-flow(('A', 'B')) + 20 * arc-flow(('B', 'C'))
         """
-        _validate_for_dot_Nd(self._indexset, paramdict)
-        return xp.Sum(paramdict.get(k, 0) * v for k, v in self.items())
+        _validate_for_dot_Nd(self._tuplelen, paramdict)
+        return xp.Sum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDictND[Any, ParamT]) -> xp.Expression:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDictND[Any, ParamT]) -> xp.Expression:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)

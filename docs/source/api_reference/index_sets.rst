@@ -16,6 +16,9 @@ Constructor
    :toctree: ../auto_api/
 
    IndexSet1D
+   IndexSet1D.from_dataframe
+   IndexSet1D.from_series
+   IndexSet1D.from_index
 
 Attributes
 ----------
@@ -33,6 +36,8 @@ Sequence operations
    IndexSet1D.remove
    IndexSet1D.pop
    IndexSet1D.clear
+   IndexSet1D.copy
+   IndexSet1D.count
    IndexSet1D.index
    IndexSet1D.sort
    IndexSet1D.reverse
@@ -119,6 +124,8 @@ Constructor
    :toctree: ../auto_api/
 
    IndexSetND
+   IndexSetND.from_dataframe
+   IndexSetND.from_index
 
 Attributes
 ----------
@@ -143,6 +150,8 @@ Sequence operations
    IndexSetND.remove
    IndexSetND.pop
    IndexSetND.clear
+   IndexSetND.copy
+   IndexSetND.count
    IndexSetND.index
    IndexSetND.sort
    IndexSetND.reverse

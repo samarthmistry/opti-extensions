@@ -6,36 +6,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, MutableMapping
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import Hashable
+from typing import TYPE_CHECKING, Any, Generic, overload
 
 from ._index_sets import IndexSet1D, IndexSetND
 from ._param_dicts import ParamDict1D, ParamDictND
+from ._typing import IdxElemT, ParamT, PdScalarT, SeriesValT
 
 if TYPE_CHECKING:
-    from pandas import DataFrame, Index, Series
-
-
-def _check_empty(pd_obj: Series[Any] | DataFrame | Index[Any]) -> None:
-    """Raise a ValueError if a pandas object is empty.
-
-    Parameters
-    ----------
-    pd_obj : Series or DataFrame or Index
-    """
-    if pd_obj.empty:
-        raise ValueError(f'{pd_obj.__class__.__name__} is empty')
-
-
-def _check_duplicate_idx(pd_obj: Series[Any] | DataFrame) -> None:
-    """Raise a ValueError if a pandas object has duplicate index-label(s).
-
-    Parameters
-    ----------
-    pd_obj : Series or DataFrame
-    """
-    if pd_obj.index.size > len(set(pd_obj.index)):
-        raise ValueError(f'{pd_obj.__class__.__name__} has duplicate index-label(s)')
+    from pandas import DataFrame, Index, MultiIndex, Series
 
 
 class DataFrameAccessor:
@@ -47,10 +26,9 @@ class DataFrameAccessor:
     """
 
     def __init__(self, df: DataFrame) -> None:
-        _check_empty(df)
         self._df = df
 
-    def to_indexset(self) -> IndexSet1D[Any] | IndexSetND[tuple[Any, ...]]:
+    def to_indexset(self) -> IndexSet1D[Hashable] | IndexSetND[tuple[Hashable, ...]]:
         """Cast a DataFrame into an IndexSet1D/IndexSetND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -63,12 +41,12 @@ class DataFrameAccessor:
               values. The column name will be set as the `IndexSet1D.name` attribute (as str).
             * A multi-column DataFrame will be cast into an IndexSetND consisting of tuples, each
               containing row values. The column names will be set as the `IndexSetND.names`
-              attribute (as list[str]).
+              attribute (as list of str).
 
         Raises
         ------
         ValueError
-            If the DataFrame is empty.
+            If the DataFrame has no columns.
         TypeError
             If the DataFrame has non-scalar value(s) (any iterable except string).
         ValueError
@@ -127,28 +105,16 @@ class DataFrameAccessor:
          ('desk', 0),
          ('desk', 1)]
         """
+        if self._df.columns.size == 0:
+            raise ValueError('DataFrame has no columns')
         if self._df.columns.size > 1:  # multi-column df
-            vals_to_check = (
-                self._df.select_dtypes(exclude=['number', 'datetime', 'datetimetz', 'timedelta'])
-                .to_numpy()
-                .flat
-            )
-            if any(isinstance(i, Iterable) and not isinstance(i, str) for i in vals_to_check):
-                raise TypeError('DataFrame has non-scalar value(s) (no iterables except string)')
+            return IndexSetND.from_dataframe(self._df)
 
-            names = (
-                None
-                if any(x is None for x in self._df.columns)
-                else list(map(str, self._df.columns))
-            )
-            return IndexSetND(self._df.to_records(index=False).tolist(), names=names)
-
-        else:  # single-column df
-            return IndexSet1D(self._df.iloc[:, 0].tolist(), name=str(self._df.columns[0]))
+        return IndexSet1D.from_series(self._df.iloc[:, 0])
 
     def to_paramdict(
         self,
-    ) -> ParamDict1D[Any, int | float] | ParamDictND[tuple[Any, ...], int | float]:
+    ) -> ParamDict1D[Hashable, int | float] | ParamDictND[tuple[Hashable, ...], int | float]:
         """Cast a single-column DataFrame into a ParamDict1D/ParamDictND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -163,15 +129,13 @@ class DataFrameAccessor:
               `ParamDict1D.value_name` attribute (as str).
             * A multi-index, single-column DataFrame will be cast into a ParamDictND having tuple of
               index labels as keys and column values as values. The multi-index names will be set as
-              the `ParamDictND.key_names` attribute (as list[str]). The column name will be set as
+              the `ParamDictND.key_names` attribute (as list of str). The column name will be set as
               the `ParamDictND.value_name` attribute (as str).
 
         Raises
         ------
         ValueError
-            If the DataFrame is empty.
-        ValueError
-            If the DataFrame has multiple columns.
+            If the DataFrame has no columns or multiple columns.
         ValueError
             If the DataFrame has duplicate index label(s).
         TypeError
@@ -237,36 +201,18 @@ class DataFrameAccessor:
          ('Seattle', 'Tokyo'): 7695,
          ('Tokyo', 'Delhi'): 5830}
         """
-        _check_duplicate_idx(self._df)
-
+        if self._df.columns.size == 0:
+            raise ValueError('DataFrame has no columns')
         if self._df.columns.size == 1:  # single-column df
             if self._df.index.nlevels > 1:  # multi-level index
-                key_names = (
-                    None
-                    if any(x is None for x in self._df.index.names)
-                    else list(map(str, self._df.index.names))
-                )
-                return ParamDictND(
-                    cast(
-                        MutableMapping[tuple[Any, ...], int | float], self._df.iloc[:, 0].to_dict()
-                    ),
-                    key_names=key_names,
-                    value_name=str(self._df.columns[0]),
-                )
+                return ParamDictND.from_series(self._df.iloc[:, 0])
 
-            else:  # single-level index
-                key_name = None if self._df.index.name is None else str(self._df.index.name)
-                return ParamDict1D(
-                    self._df.iloc[:, 0].to_dict(),
-                    key_name=key_name,
-                    value_name=str(self._df.columns[0]),
-                )
+            return ParamDict1D.from_series(self._df.iloc[:, 0])
 
-        else:  # multi-column df
-            raise ValueError('`to_paramdict` does not support multi-column DataFrame')
+        raise ValueError('`to_paramdict` does not support multi-column DataFrame')
 
 
-class SeriesAccessor:
+class SeriesAccessor(Generic[SeriesValT]):
     """Accessor to cast pandas Series into IndexSet1D and ParamDict1D/ParamDictND.
 
     Parameters
@@ -274,11 +220,10 @@ class SeriesAccessor:
     series : Series
     """
 
-    def __init__(self, series: Series[Any]) -> None:
-        _check_empty(series)
+    def __init__(self, series: Series[SeriesValT]) -> None:
         self._series = series
 
-    def to_indexset(self) -> IndexSet1D[Any]:
+    def to_indexset(self) -> IndexSet1D[SeriesValT]:
         """Cast a Series into an IndexSet1D.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -287,13 +232,11 @@ class SeriesAccessor:
         Returns
         -------
         IndexSet1D
-            * A Series will be cast into an IndexSet1D consisting of its values. The Series name
-              will be set as the IndexSet1D.name attribute (as str).
+            A Series will be cast into an IndexSet1D consisting of its values. The Series name will
+            be set as the IndexSet1D.name attribute (as str).
 
         Raises
         ------
-        ValueError
-            If the Series is empty.
         TypeError
             If the Series has non-scalar value(s) (any iterable except string).
         ValueError
@@ -322,12 +265,11 @@ class SeriesAccessor:
         IndexSet1D: (CITY)
         ['Delhi', 'Seattle', 'Tokyo']
         """
-        name = None if self._series.name is None else str(self._series.name)
-        return IndexSet1D(self._series, name=name)
+        return IndexSet1D.from_series(self._series)
 
     def to_paramdict(
-        self,
-    ) -> ParamDict1D[Any, int | float] | ParamDictND[tuple[Any, ...], int | float]:
+        self: SeriesAccessor[ParamT],
+    ) -> ParamDict1D[Hashable, ParamT] | ParamDictND[tuple[Hashable, ...], ParamT]:
         """Cast a Series into a ParamDict1D/ParamDictND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -342,13 +284,11 @@ class SeriesAccessor:
               attribute (as str).
             * A multi-index Series will be cast into a ParamDictND having tuple of index labels as
               keys and Series values as values. The multi-index names will be set as the
-              `ParamDictND.key_names` attribute (as list[str]). The Series name will be set as the
+              `ParamDictND.key_names` attribute (as list of str). The Series name will be set as the
               `ParamDictND.value_name` attribute (as str).
 
         Raises
         ------
-        ValueError
-            If the Series is empty.
         ValueError
             If the Series has duplicate index label(s).
         TypeError
@@ -415,28 +355,13 @@ class SeriesAccessor:
          ('Seattle', 'Tokyo'): 7695,
          ('Tokyo', 'Delhi'): 5830}
         """
-        _check_duplicate_idx(self._series)
-
-        value_name = None if self._series.name is None else str(self._series.name)
-
         if self._series.index.nlevels > 1:  # multi-level index
-            key_names = (
-                None
-                if any(x is None for x in self._series.index.names)
-                else list(map(str, self._series.index.names))
-            )
-            return ParamDictND(
-                cast(MutableMapping[tuple[Any, ...], int | float], self._series.to_dict()),
-                key_names=key_names,
-                value_name=value_name,
-            )
-
+            return ParamDictND.from_series(self._series)
         else:  # single-level index
-            key_name = None if self._series.index.name is None else str(self._series.index.name)
-            return ParamDict1D(self._series.to_dict(), key_name=key_name, value_name=value_name)
+            return ParamDict1D.from_series(self._series)
 
 
-class IndexAccessor:
+class IndexAccessor(Generic[IdxElemT]):
     """Accessor to cast pandas Index into IndexSet1D/IndexSetND.
 
     Parameters
@@ -444,11 +369,30 @@ class IndexAccessor:
     idx : Index
     """
 
+    @overload
+    def __init__(
+        self: IndexAccessor[tuple[Hashable, ...]], idx: MultiIndex
+    ) -> None: ...  # numpydoc ignore=GL08
+
+    @overload
+    def __init__(
+        self: IndexAccessor[PdScalarT], idx: Index[PdScalarT]
+    ) -> None: ...  # numpydoc ignore=GL08
+
     def __init__(self, idx: Index[Any]) -> None:
-        _check_empty(idx)
         self._idx = idx
 
-    def to_indexset(self) -> IndexSet1D[Any] | IndexSetND[tuple[Any, ...]]:
+    @overload
+    def to_indexset(
+        self: IndexAccessor[PdScalarT],
+    ) -> IndexSet1D[PdScalarT]: ...  # numpydoc ignore=GL08
+
+    @overload
+    def to_indexset(
+        self: IndexAccessor[tuple[Hashable, ...]],
+    ) -> IndexSetND[tuple[Hashable, ...]]: ...  # numpydoc ignore=GL08
+
+    def to_indexset(self) -> IndexSet1D[Any] | IndexSetND[tuple[Hashable, ...]]:
         """Cast an Index into an IndexSet1D/IndexSetND.
 
         Note: The `opti-extensions` package has to be imported first to use this method with
@@ -460,12 +404,10 @@ class IndexAccessor:
             * A single-level index will be cast into an IndexSet1D consisting of its values. The
               index name will be set as the `IndexSet1D.name` attribute (as str).
             * A multi-level index will be cast into an IndexSetND consisting of its values. The
-              index level names will be set as the `IndexSetND.names` attribute (as list[str]).
+              index level names will be set as the `IndexSetND.names` attribute (as list of str).
 
         Raises
         ------
-        ValueError
-            If the Index is empty.
         TypeError
             If the Index has non-scalar value(s) (any iterable except string).
         ValueError
@@ -584,12 +526,9 @@ class IndexAccessor:
         IndexSetND: (ZONE, CITY)
         [('Asia', 'Delhi'), ('Americas', 'Seattle'), ('Asia', 'Tokyo')]
         """
-        if self._idx.nlevels > 1:  # multi-level index
-            names = (
-                None if any(x is None for x in self._idx.names) else list(map(str, self._idx.names))
-            )
-            return IndexSetND(self._idx, names=names)
+        import pandas as pd
 
+        if isinstance(self._idx, pd.MultiIndex) and self._idx.nlevels > 1:  # multi-level index
+            return IndexSetND.from_index(self._idx)
         else:
-            name = None if self._idx.name is None else str(self._idx.name)
-            return IndexSet1D(self._idx, name=name)
+            return IndexSet1D.from_index(self._idx)

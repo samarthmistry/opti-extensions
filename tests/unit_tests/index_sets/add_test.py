@@ -4,6 +4,7 @@
 
 """Dunder add and iadd methods of IndexSet1D & IndexSetND."""
 
+import pandas as pd
 import pytest
 
 from opti_extensions import IndexSet1D, IndexSetND
@@ -52,7 +53,7 @@ def test_set_iadd_pass(request, _input, other, expected):
 
 
 noniterable_testdata1 = ['set1d_01', 'setNd_01']
-noniterable_testdata2 = [1, 1.9, int]
+noniterable_testdata2 = [0, 0.0, False, None, 1, 1.9, int]
 
 
 @pytest.mark.parametrize('_input', noniterable_testdata1)
@@ -110,7 +111,7 @@ def test_set1d_iadd_elem_nonscalar(set1d_01, other):
         set1d_01 += other
 
 
-nontuple_testdata = [[2, 3], ['X', ('A', 'B')]]
+nontuple_testdata = [[2, 3], ['X', ('A', 'B')], [((0, 1), 'A')], [([0, 1], 'A')]]
 
 
 @pytest.mark.parametrize('other', nontuple_testdata)
@@ -138,3 +139,35 @@ def test_tupleset_add_elem_difflen(setNd_01, other):
 def test_tupleset_iadd_elem_difflen(setNd_01, other):
     with pytest.raises(ValueError), assert_not_mutated(setNd_01):
         setNd_01 += other
+
+
+def test_set_add_preserves_name_and_names():
+    s1 = IndexSet1D([0, 1], name='NODE')
+    res1 = s1 + [2, 3]
+    assert_sets_same(res1, IndexSet1D([0, 1, 2, 3], name='NODE'))
+    assert res1.name == 'NODE'
+
+    snd = IndexSetND([(0, 0), (0, 1)], names=['I', 'J'])
+    res_nd = snd + [(1, 0)]
+    assert_sets_same(res_nd, IndexSetND([(0, 0), (0, 1), (1, 0)], names=['I', 'J']))
+    assert res_nd.names == ['I', 'J']
+
+
+def test_tupleset_empty_add_validates_elements():
+    empty_nd = IndexSetND()
+    with pytest.raises(TypeError):
+        _ = empty_nd + [[1, 2], [3, 4]]
+
+
+def test_set_add_iadd_pandas_series():
+    s1 = IndexSet1D([0, 1], name='NODE')
+    ser_1d = pd.Series([2, 3])
+    assert_sets_same(s1 + ser_1d, IndexSet1D([0, 1, 2, 3], name='NODE'))
+    s1 += ser_1d
+    assert_sets_same(s1, IndexSet1D([0, 1, 2, 3], name='NODE'))
+
+    snd = IndexSetND([(0, 0)], names=['I', 'J'])
+    ser_nd = pd.Series([(0, 1), (1, 0)])
+    assert_sets_same(snd + ser_nd, IndexSetND([(0, 0), (0, 1), (1, 0)], names=['I', 'J']))
+    snd += ser_nd
+    assert_sets_same(snd, IndexSetND([(0, 0), (0, 1), (1, 0)], names=['I', 'J']))
