@@ -238,14 +238,18 @@ def test_tupleset_setitem_elem_difflen(setNd_01, value):
 
 
 def test_set_setitem_unhashable_scalar_atomicity(set1d_01, setNd_01):
+    class UnhashableScalar:
+        __hash__ = None  # type: ignore[assignment]
+
+    unhashable = UnhashableScalar()
     with pytest.raises(TypeError), assert_not_mutated(set1d_01):
-        set1d_01[0] = slice(1, 2)
+        set1d_01[0] = unhashable
     with pytest.raises(TypeError), assert_not_mutated(set1d_01):
-        set1d_01[0:1] = [slice(1, 2)]
+        set1d_01[0:1] = [unhashable]
     with pytest.raises(TypeError), assert_not_mutated(setNd_01):
-        setNd_01[0] = (1, slice(1, 2))
+        setNd_01[0] = (1, unhashable)
     with pytest.raises(TypeError), assert_not_mutated(setNd_01):
-        setNd_01[0:1] = [(1, slice(1, 2))]
+        setNd_01[0:1] = [(1, unhashable)]
 
 
 def test_tupleset_setitem_slice_empty_clears_cache_and_tuplelen(setNd_012):
