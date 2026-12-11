@@ -55,7 +55,7 @@ tests = [
     "coverage>=7.4.4",
     "pytest-cov>=4.1.0",
     "pytest-randomly>=3.15.0",
-    "mypy[faster-cache]>=2.4,<=2.5",
+    "mypy[faster-cache]==2.4.1",
     "pandas>=2.0.0,<4.0.0",            # for pandas accessor
     "pandas-stubs>=2.0.0,<4.0.0",      # for pandas accessor
 ]
@@ -74,9 +74,9 @@ docs = [
     "numpydoc==1.10.0",
 ]
 dev = [
-    "ruff>=0.7.0",
-    "pyright>=1.1.390",
-    "pyrefly>=1.4.0",
+    "ruff==0.17.7",
+    "pyright==1.1.414",
+    "pyrefly==1.5.3",
     "prek>=0.3.0",
     "tox>=4.14.1",
     "tox-uv>=1.10.0",

@@ -6,7 +6,8 @@ from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from typing import Literal, final, overload
 
-from gurobipy import LinExpr, Model, QuadExpr, Var
+from gurobipy import LinExpr, QuadExpr, Var
+from gurobipy import Model as GurobiModel
 from typing_extensions import Never, Unpack, deprecated
 
 from .._dict_mixins import Dict1DMixin
@@ -34,7 +35,7 @@ from .._typing import (
 from .._var_dict_base import VarDictBase, VarDictNDMixin
 
 class VarDictCore(VarDictBase[ElemT, Var]):
-    _Model: Model
+    _Model: GurobiModel
     _VType: str
     def __init__(
         self,
@@ -42,11 +43,11 @@ class VarDictCore(VarDictBase[ElemT, Var]):
         /,
         *,
         indexset: IndexSetBase[ElemT],
-        model: Model,
+        model: GurobiModel,
         vtype: str,
     ) -> None: ...
     @property
-    def Model(self) -> Model: ...
+    def Model(self) -> GurobiModel: ...
     @property
     def VType(self) -> str: ...
     @staticmethod
@@ -67,7 +68,7 @@ class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, Var]):
         indexset: IndexSet1D[Elem1DT],
         /,
         *,
-        model: Model,
+        model: GurobiModel,
         vtype: str,
         value_name: str | None = None,
     ) -> VarDict1D[Elem1DT]: ...
@@ -103,7 +104,7 @@ class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, Var]):
         indexset: IndexSetND[ElemNDT],
         /,
         *,
-        model: Model,
+        model: GurobiModel,
         vtype: str,
         value_name: str | None = None,
     ) -> VarDictND[ElemNDT]: ...

@@ -9,7 +9,8 @@ from __future__ import annotations
 from collections.abc import Hashable, Mapping
 from typing import Any, Literal, final
 
-from gurobipy import LinExpr, Model, QuadExpr, Var, quicksum
+from gurobipy import LinExpr, QuadExpr, Var, quicksum
+from gurobipy import Model as GurobiModel
 from typing_extensions import Never, Unpack, deprecated
 
 from .._dict_mixins import Dict1DMixin
@@ -65,7 +66,7 @@ class VarDictCore(VarDictBase[ElemT, Var]):
         /,
         *,
         indexset: IndexSetBase[ElemT],
-        model: Model,
+        model: GurobiModel,
         vtype: str,
     ) -> None:
         self._validate_gp_var_dict(gp_var_dict)
@@ -76,7 +77,7 @@ class VarDictCore(VarDictBase[ElemT, Var]):
         super().__init__(gp_var_dict, indexset)
 
     @property
-    def Model(self) -> Model:
+    def Model(self) -> GurobiModel:
         """The gurobipy model associated with the variables.
 
         Returns
@@ -149,7 +150,7 @@ class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, Var]):
         indexset: IndexSet1D[Elem1DT],
         /,
         *,
-        model: Model,
+        model: GurobiModel,
         vtype: str,
         value_name: str | None = None,
     ) -> VarDict1D[Elem1DT]:
@@ -369,7 +370,7 @@ class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, Var]):
         indexset: IndexSetND[ElemNDT],
         /,
         *,
-        model: Model,
+        model: GurobiModel,
         vtype: str,
         value_name: str | None = None,
     ) -> VarDictND[ElemNDT]:
