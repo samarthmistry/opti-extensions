@@ -284,15 +284,19 @@ def addVariables(
         and isinstance(ub, int | float)
         and isinstance(threshold, int | float)
     ):
-        xp_var_dict = problem.addVariables(
-            indexset, name=name, lb=lb, ub=ub, threshold=threshold, vartype=vartype
-        )
+        xp_name = '' if name is None else name
         if isinstance(indexset, IndexSet1D):
-            return VarDict1D._create(
-                xp_var_dict, indexset, problem=problem, vartype=vartype, value_name=value_name
+            xp_var_dict_1d = problem.addVariables(
+                indexset, name=xp_name, lb=lb, ub=ub, threshold=threshold, vartype=vartype
             )
+            return VarDict1D._create(
+                xp_var_dict_1d, indexset, problem=problem, vartype=vartype, value_name=value_name
+            )
+        xp_var_dict_nd = problem.addVariables(
+            indexset, name=xp_name, lb=lb, ub=ub, threshold=threshold, vartype=vartype
+        )
         return VarDictND._create(
-            xp_var_dict, indexset, problem=problem, vartype=vartype, value_name=value_name
+            xp_var_dict_nd, indexset, problem=problem, vartype=vartype, value_name=value_name
         )
 
     lb = _preprocess_attr(indexset, lb, 'lb')

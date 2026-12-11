@@ -202,7 +202,7 @@ class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, xp.var]):
         """
         return super().lookup(key)
 
-    def sum(self) -> xp.expression:
+    def sum(self) -> xp.Expression:
         """Sum all variables in an expression.
 
         Returns
@@ -235,7 +235,7 @@ class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, xp.var]):
         """
         return xp.Sum(list(self.values()))
 
-    def sum_squares(self) -> xp.expression:
+    def sum_squares(self) -> xp.Expression:
         """Sum squares of all variables in an expression.
 
         Returns
@@ -268,7 +268,7 @@ class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, xp.var]):
         """
         return xp.Sum(v**2 for v in self.values())
 
-    def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.expression:
+    def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.Expression:
         """Sum the products of variables with corresponding coef from ParamDict1D, in an expression.
 
         Skips keys not found in the ParamDict1D (effectively treating missing coefs as zero).
@@ -336,12 +336,12 @@ class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, xp.var]):
         _validate_for_dot_1d(paramdict)
         return xp.Sum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    def __matmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.expression:
+    def __matmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.Expression:
         if not isinstance(paramdict, ParamDict1D):
             return NotImplemented
         return self.dot(paramdict)
 
-    def __rmatmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.expression:
+    def __rmatmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> xp.Expression:
         if not isinstance(paramdict, ParamDict1D):
             return NotImplemented
         return self.dot(paramdict)
@@ -440,7 +440,7 @@ class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, xp.var]):
         """
         return VarDictNDMixin[tuple[Unpack[Ts]], xp.var].lookup(self, *key)
 
-    def sum(self, *pattern: Hashable) -> xp.expression:
+    def sum(self, *pattern: Hashable) -> xp.Expression:
         """Sum all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -501,7 +501,7 @@ class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, xp.var]):
             return xp.Sum(self._get_matched_values(*pattern))
         return xp.Sum(list(self.values()))
 
-    def sum_squares(self, *pattern: Hashable) -> xp.expression:
+    def sum_squares(self, *pattern: Hashable) -> xp.Expression:
         """Sum squares of all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -562,7 +562,7 @@ class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, xp.var]):
             return xp.Sum(v**2 for v in self._get_matched_values(*pattern))
         return xp.Sum(v**2 for v in self.values())
 
-    def dot(self, paramdict: ParamDictND[Any, ParamT]) -> xp.expression:
+    def dot(self, paramdict: ParamDictND[Any, ParamT]) -> xp.Expression:
         """Sum the products of variables with corresponding coef from ParamDictND, in an expression.
 
         Skips keys not found in the ParamDictND (effectively treating missing coefs as zero).
@@ -633,12 +633,12 @@ class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, xp.var]):
         _validate_for_dot_Nd(self._tuplelen, paramdict)
         return xp.Sum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    def __matmul__(self, paramdict: ParamDictND[Any, ParamT]) -> xp.expression:
+    def __matmul__(self, paramdict: ParamDictND[Any, ParamT]) -> xp.Expression:
         if not isinstance(paramdict, ParamDictND):
             return NotImplemented
         return self.dot(paramdict)
 
-    def __rmatmul__(self, paramdict: ParamDictND[Any, ParamT]) -> xp.expression:
+    def __rmatmul__(self, paramdict: ParamDictND[Any, ParamT]) -> xp.Expression:
         if not isinstance(paramdict, ParamDictND):
             return NotImplemented
         return self.dot(paramdict)
