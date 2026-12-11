@@ -96,8 +96,11 @@ _ = s_str > s_nd_2d  # type: ignore[operator]
 _ = s_str >= s_nd_2d  # type: ignore[operator]
 _ = s_str & s_nd_2d  # type: ignore[operator]
 _ = s_str - s_nd_2d  # type: ignore[operator]
-s_str &= s_nd_2d  # type: ignore[arg-type]
-s_str -= s_nd_2d  # type: ignore[arg-type]
+# Fresh copies so that a failed in-place op doesn't change `s_str`'s inferred type
+_s_tmp = s_str.copy()
+_s_tmp &= s_nd_2d  # type: ignore[arg-type]
+_s_tmp = s_str.copy()
+_s_tmp -= s_nd_2d  # type: ignore[arg-type]
 s_typed: IndexSet1D[str] = IndexSet1D(['A', 'B'])
 bad_list: list[int] = [123]
 s_typed += bad_list  # type: ignore[arg-type]

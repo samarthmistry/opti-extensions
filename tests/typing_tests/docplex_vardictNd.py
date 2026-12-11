@@ -107,6 +107,7 @@ assert_type(
 
 # Positive checks: Mapping assignability
 v_2d = add_variables(mdl, IndexSetND(['A', 'B'], [1, 2]), 'C')
+assert_type(v_2d.to_indexset(), IndexSetND[tuple[str, int]])
 m_vnd: Mapping[tuple[str, int], Var] = v_2d
 
 # Positive checks: Exact arity lookup
@@ -176,7 +177,6 @@ add_variables(mdl, idx_2d_wide, 'C', lb=p_1d)  # type: ignore[call-overload]
 add_variables(mdl, idx_2d_wide, 'C', lb=p_3d)  # type: ignore[call-overload]
 v_2d.dot(p_1d)  # type: ignore[call-overload]
 v_2d.dot(p_3d)  # type: ignore[arg-type]
-assert_type(v_2d.to_indexset(), IndexSetND[tuple[str, int]])
 _ = v_2d @ p_1d  # type: ignore[operator]
 _ = v_2d @ p_3d  # type: ignore[operator]
 _ = p_3d @ v_2d  # type: ignore[operator]
@@ -207,8 +207,14 @@ v_2d.lookup('A', 1, 2)  # type: ignore[call-arg]
 
 # Negative checks: Invalid wildcard patterns & 5D+ arity trap on 2D VarDictND
 v_2d_int = add_variables(mdl, IndexSetND([1, 2], [3, 4]), 'C')
-_flag: bool = True
-if _flag:
+
+
+# Deprecated overloads return `Never`; guard them so that subsequent code stays reachable
+def _check() -> bool:
+    return True
+
+
+if _check():
     v_2d_int.subset_keys('*', '*')  # type: ignore[deprecated]
 v_2d.subset_keys('A', 'wrong')  # type: ignore[call-overload]
 v_2d.subset_keys('A')  # type: ignore[call-overload]

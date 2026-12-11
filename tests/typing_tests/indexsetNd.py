@@ -128,7 +128,7 @@ assert_type(
     s_4d.squeeze(2, 1, 0),
     IndexSetND[tuple[str | int | float | date, str | int | float | date, str | int | float | date]],
 )
-dim: int = 0
+dim = int('0')  # plain `int`; `dim: int = 0` would be narrowed to `Literal[0]` by pyright
 assert_type(s_5d.squeeze(dim), IndexSet1D[Hashable])
 df_ex = pd.DataFrame({'k': ['A', 'B'], 'k2': [1, 2]})
 df_idx = IndexSetND.from_dataframe(df_ex)
@@ -205,11 +205,8 @@ s_4d.squeeze(dim)  # type: ignore[call-overload]
 
 # Negative checks: Unhashable ND & 0/1-tuple invariant traps
 IndexSetND([([1, 2], 'a')])  # type: ignore[type-var]
-_flag: bool = True
-if _flag:
-    IndexSetND([()])  # type: ignore[deprecated]
-if _flag:
-    IndexSetND([('a',)])  # type: ignore[deprecated]
+IndexSetND([()])  # type: ignore[deprecated]
+IndexSetND([('a',)])  # type: ignore[deprecated]
 
 # Negative checks: Cross-arity and ND-vs-1D comparisons & set ops
 _ = s_2d_typed < s_3d_typed  # type: ignore[operator]
@@ -218,16 +215,27 @@ _ = s_2d_typed > s_3d_typed  # type: ignore[operator]
 _ = s_2d_typed >= s_3d_typed  # type: ignore[operator]
 _ = s_2d_typed & s_3d_typed  # type: ignore[operator]
 _ = s_2d_typed - s_3d_typed  # type: ignore[operator]
-s_2d_typed &= s_3d_typed  # type: ignore[arg-type]
-s_2d_typed -= s_3d_typed  # type: ignore[arg-type]
 _s1_tmp = IndexSet1D(['A'])
 _ = s_2d_typed < _s1_tmp  # type: ignore[operator]
 _ = s_2d_typed & _s1_tmp  # type: ignore[operator]
-s_2d_typed &= _s1_tmp  # type: ignore[call-overload]
+# Fresh copies so that a failed in-place op doesn't change `s_2d_typed`'s inferred type
+_s_tmp = s_2d_typed.copy()
+_s_tmp &= s_3d_typed  # type: ignore[arg-type]
+_s_tmp = s_2d_typed.copy()
+_s_tmp -= s_3d_typed  # type: ignore[arg-type]
+_s_tmp = s_2d_typed.copy()
+_s_tmp &= _s1_tmp  # type: ignore[call-overload]
 
 # Negative checks: Invalid wildcard patterns & 5D+ arity trap on 2D IndexSetND
 s_2d_int = IndexSetND([1, 2], [3, 4])
-if _flag:
+
+
+# Deprecated overloads return `Never`; guard them so that subsequent code stays reachable
+def _check() -> bool:
+    return True
+
+
+if _check():
     s_2d_int.subset('*', '*')  # type: ignore[deprecated]
 s_2d_typed.subset('A')  # type: ignore[call-overload]
 s_2d_typed.subset('A', 'wrong')  # type: ignore[call-overload]
@@ -237,6 +245,8 @@ s_2d_int.subset(1, 2, 3, 4, 5)  # type: ignore[call-overload]
 _ = s_2d_typed <= (IndexSet1D(['A']),)  # type: ignore[operator]
 _ = s_5d <= (IndexSet1D(['A']),)  # type: ignore[operator]
 
-# Negative checks: Heap-polluting += (checked last so s_2d_typed is not widened earlier)
+# Negative checks: Heap-polluting += (needs a declared type; otherwise pyright/pyrefly fall
+# back to the widening `__add__` and silently re-bind the variable)
+s_2d_decl: IndexSetND[tuple[str, int]] = IndexSetND(['A', 'B'], [1, 2])
 bad_nd: list[tuple[str, str]] = [('A', 'B')]
-s_2d_typed += bad_nd  # type: ignore[arg-type]
+s_2d_decl += bad_nd  # type: ignore[arg-type]

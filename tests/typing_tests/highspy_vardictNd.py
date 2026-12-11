@@ -116,6 +116,7 @@ assert_type(
 
 # Positive checks: Mapping assignability
 v_2d = addVariables(mdl, IndexSetND(['A', 'B'], [1, 2]), type=HighsVarType.kContinuous)
+assert_type(v_2d.to_indexset(), IndexSetND[tuple[str, int]])
 m_vnd: Mapping[tuple[str, int], highs_var] = v_2d
 
 # Positive checks: Exact arity lookup
@@ -184,10 +185,10 @@ p_1d = ParamDict1D({'A': 1.0})
 p_3d = ParamDictND({('A', 1, 2): 1.0})
 addVariables(mdl, idx_2d_wide, lb=p_1d)  # type: ignore[misc]
 addVariables(mdl, idx_2d_wide, lb=p_3d)  # type: ignore[misc]
-addVariables(mdl, idx_2d_wide, ub={('A', 1, 2): 5.0})  # type: ignore[misc]
+d_3d: dict[tuple[str, int, int], float] = {('A', 1, 2): 5.0}
+addVariables(mdl, idx_2d_wide, ub=d_3d)  # type: ignore[misc]
 v_2d.dot(p_1d)  # type: ignore[call-overload]
 v_2d.dot(p_3d)  # type: ignore[arg-type]
-assert_type(v_2d.to_indexset(), IndexSetND[tuple[str, int]])
 _ = v_2d @ p_1d  # type: ignore[operator]
 _ = v_2d @ p_3d  # type: ignore[operator]
 _ = p_3d @ v_2d  # type: ignore[operator]

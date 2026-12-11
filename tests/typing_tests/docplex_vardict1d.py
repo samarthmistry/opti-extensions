@@ -108,11 +108,8 @@ class BadVarDict1D(VarDict1D[str]):  # type: ignore[misc]
 
 
 # Negative checks: Direct instantiation & composition LSP / mutating operations blocked
-_flag: bool = True
-if _flag:
-    VarDict1D()  # type: ignore[call-arg]
-if _flag:
-    VarDict1D(v_str, IndexSet1D(['A', 'B']), model=mdl, vartype='C')  # type: ignore[arg-type]
+VarDict1D()  # type: ignore[call-arg]
+VarDict1D(v_str, IndexSet1D(['A', 'B']), model=mdl, vartype='C')  # type: ignore[arg-type]
 d_bad: dict[str, Var] = v_str  # type: ignore[assignment]
 v_str.clear()  # type: ignore[attr-defined]
 v_str.update({})  # type: ignore[attr-defined]

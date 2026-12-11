@@ -162,14 +162,23 @@ p_num |= {('A', 1): 2}
 # Negative checks: Composition blocks dict assignment, fromkeys, cross-arity / 1D-vs-ND merge
 d_nd_bad: dict[tuple[str, int], int] = p_num  # type: ignore[assignment]
 ParamDictND.fromkeys([('A', 1)])  # type: ignore[attr-defined]
-_flag: bool = True
+
+
+# Deprecated overloads return `Never`; guard them so that subsequent code stays reachable
+def _check() -> bool:
+    return True
+
+
 p_3d = ParamDictND({('A', 1, 2): 3})
 _ = p_num | p_3d  # type: ignore[operator]
-if _flag:
+if _check():
     _ = p_num | ParamDict1D({'A': 1})  # type: ignore[deprecated]
-p_num |= p_3d  # type: ignore[arg-type]
+# Fresh copies so that a failed in-place op doesn't change `p_num`'s inferred type
+_p_tmp = p_num.copy()
+_p_tmp |= p_3d  # type: ignore[arg-type]
 p_1d_tmp = ParamDict1D({'A': 1})
-p_num |= p_1d_tmp  # type: ignore[arg-type]
+_p_tmp = p_num.copy()
+_p_tmp |= p_1d_tmp  # type: ignore[arg-type]
 
 # Negative checks: Wrong arity lookup
 p_num.lookup('A')  # type: ignore[call-arg]
@@ -177,12 +186,10 @@ p_num.lookup('A', 1, 2)  # type: ignore[call-arg]
 
 # Negative checks: Invalid wildcard patterns, unhashable & 0/1-tuple traps & 5D+ arity trap
 ParamDictND({([1, 2], 'a'): 1})  # type: ignore[type-var]
-if _flag:
-    ParamDictND({(): 1})  # type: ignore[deprecated]
-if _flag:
-    ParamDictND({('a',): 1})  # type: ignore[deprecated]
+ParamDictND({(): 1})  # type: ignore[deprecated]
+ParamDictND({('a',): 1})  # type: ignore[deprecated]
 p_2d_int = ParamDictND({(1, 2): 10})
-if _flag:
+if _check():
     p_2d_int.subset_keys('*', '*')  # type: ignore[deprecated]
 p_num.subset_keys('A', 'wrong')  # type: ignore[call-overload]
 p_num.subset_keys('A')  # type: ignore[call-overload]

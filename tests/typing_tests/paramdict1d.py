@@ -122,7 +122,13 @@ p_num |= {'A': 2}
 # Negative checks: Composition blocks dict assignment, fromkeys & 1D-vs-ND merge
 d_bad: dict[str, int] = p_num  # type: ignore[assignment]
 ParamDict1D.fromkeys(['A', 'B'])  # type: ignore[attr-defined]
-_flag: bool = True
-if _flag:
+
+
+# Deprecated overloads return `Never`; guard them so that subsequent code stays reachable
+def _check() -> bool:
+    return True
+
+
+if _check():
     _ = p_num | ParamDictND({('A', 1): 2})  # type: ignore[deprecated]
 p_num |= ParamDictND({('A', 1): 2})  # type: ignore[arg-type]

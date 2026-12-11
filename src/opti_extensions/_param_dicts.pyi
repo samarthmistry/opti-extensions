@@ -132,6 +132,9 @@ class ParamDict1D(ParamDictBase[Elem1DT, ParamT], Dict1DMixin[Elem1DT, ParamT]):
         self, other: Mapping[Elem1DU, _ParamU]
     ) -> ParamDict1D[Elem1DT | Elem1DU, ParamT | _ParamU]: ...
     @overload
+    @deprecated('ParamDictND cannot be merged with ParamDict1D.', category=None)
+    def __ror__(self, other: ParamDictND[ElemNDU, _ParamU]) -> Never: ...  # type: ignore[misc]
+    @overload
     def __ror__(self, other: Mapping[Elem1DT, ParamT]) -> ParamDict1D[Elem1DT, ParamT]: ...
     @overload
     def __ror__(
@@ -279,6 +282,9 @@ class ParamDictND(ParamDictBase[ElemNDT, ParamT], DictNDMixin[ElemNDT, ParamT]):
         self,
         other: ParamDictND[tuple[Hashable, ...], _ParamU],
     ) -> ParamDictND[tuple[Hashable, ...], ParamT | _ParamU]: ...
+    @overload
+    @deprecated('ParamDict1D cannot be merged with ParamDictND.', category=None)
+    def __ror__(self, other: ParamDict1D[Elem1DU, _ParamU]) -> Never: ...  # type: ignore[misc]
     @overload
     def __ror__(  # pyright: ignore[reportOverlappingOverload]
         self, other: Mapping[ElemNDT, ParamT]

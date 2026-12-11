@@ -107,6 +107,7 @@ assert_type(
 
 # Positive checks: Mapping assignability
 v_2d = addVars(mdl, IndexSetND(['A', 'B'], [1, 2]), vtype=GRB.CONTINUOUS)
+assert_type(v_2d.to_indexset(), IndexSetND[tuple[str, int]])
 m_vnd: Mapping[tuple[str, int], Var] = v_2d
 
 # Positive checks: Exact arity lookup
@@ -173,10 +174,10 @@ p_1d = ParamDict1D({'A': 1.0})
 p_3d = ParamDictND({('A', 1, 2): 1.0})
 addVars(mdl, idx_2d_wide, lb=p_1d)  # type: ignore[misc]
 addVars(mdl, idx_2d_wide, lb=p_3d)  # type: ignore[misc]
-addVars(mdl, idx_2d_wide, ub={('A', 1, 2): 5.0})  # type: ignore[misc]
+d_3d: dict[tuple[str, int, int], float] = {('A', 1, 2): 5.0}
+addVars(mdl, idx_2d_wide, ub=d_3d)  # type: ignore[misc]
 v_2d.dot(p_1d)  # type: ignore[call-overload]
 v_2d.dot(p_3d)  # type: ignore[arg-type]
-assert_type(v_2d.to_indexset(), IndexSetND[tuple[str, int]])
 _ = v_2d @ p_1d  # type: ignore[operator]
 _ = v_2d @ p_3d  # type: ignore[operator]
 _ = p_3d @ v_2d  # type: ignore[operator]
@@ -207,8 +208,14 @@ v_2d.lookup('A', 1, 2)  # type: ignore[call-arg]
 
 # Negative checks: Invalid wildcard patterns & 5D+ arity trap on 2D VarDictND
 v_2d_int = addVars(mdl, IndexSetND([1, 2], [3, 4]), vtype=GRB.CONTINUOUS)
-_flag: bool = True
-if _flag:
+
+
+# Deprecated overloads return `Never`; guard them so that subsequent code stays reachable
+def _check() -> bool:
+    return True
+
+
+if _check():
     v_2d_int.subset_keys('*', '*')  # type: ignore[deprecated]
 v_2d.subset_keys('A', 'wrong')  # type: ignore[call-overload]
 v_2d.subset_keys('A')  # type: ignore[call-overload]
