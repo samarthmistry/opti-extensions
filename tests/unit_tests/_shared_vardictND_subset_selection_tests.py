@@ -37,6 +37,9 @@ SUBSET_VALUES_CASES = [
 def test_subset_keys_pass(model, add_vars_fn, add_vars_kwargs, request, _input, values, expected):
     indexset = request.getfixturevalue(_input)
     v = add_vars_fn(model, indexset, **add_vars_kwargs)
+    res = v.subset_keys(*values)
+    assert res == expected
+    res.append((99, 99))
     assert v.subset_keys(*values) == expected
 
 

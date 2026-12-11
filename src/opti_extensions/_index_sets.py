@@ -8,45 +8,97 @@ from __future__ import annotations
 
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator, MutableSequence, Sequence
-from datetime import date, datetime
+from collections.abc import (
+    Callable,
+    Hashable,
+    Iterable,
+    Iterator,
+    MutableSequence,
+    Sequence,
+)
 from itertools import product
-from operator import itemgetter
 from typing import (
     TYPE_CHECKING,
     Any,
-    Generic,
-    NoReturn,
     SupportsIndex,
     TypeAlias,
-    TypeVar,
+    TypeGuard,
     cast,
     overload,
 )
 
-from typing_extensions import Self, Unpack, override
+from typing_extensions import Self, override
+
+from ._helpers import (
+    _NON_SEQ_BYTES_STR_TYPES,
+    _build_key_groups,
+    _check_all_scalars,
+    _check_all_tuples,
+    _check_tuple_len,
+    _parse_wildcard_pattern,
+    _validate_str_sequence,
+)
+from ._typing import (
+    Elem1DT,
+    Elem1DU,
+    ElemNDT,
+    ElemNDU,
+    ElemT,
+    SequenceNotStr,
+    SupportsRichComparison,
+)
 
 if TYPE_CHECKING:
-    from _typeshed import SupportsRichComparison
-    from pandas import Timestamp
+    import pandas as pd
 
-    from ._misc_types import MinimalRepresentationPrinter
+    from ._typing import MinimalRepresentationPrinter
 
-ElemT = TypeVar('ElemT')
-Elem1DT = TypeVar('Elem1DT')
-Elem1DU = TypeVar('Elem1DU')
-ElemNDT = TypeVar('ElemNDT', bound=tuple[Any, ...])
-ElemNDU = TypeVar('ElemNDU', bound=tuple[Any, ...])
-IndexGroup: TypeAlias = defaultdict[tuple[Any, ...], list[ElemT]]
-
-_T1 = TypeVar('_T1', str, int, date, datetime, 'Timestamp')
-_T2 = TypeVar('_T2', str, int, date, datetime, 'Timestamp')
-_T3 = TypeVar('_T3', str, int, date, datetime, 'Timestamp')
-_T4 = TypeVar('_T4', str, int, date, datetime, 'Timestamp')
-_T5 = TypeVar('_T5', str, int, date, datetime, 'Timestamp')
+IndexGroup: TypeAlias = defaultdict[tuple[Hashable, ...], list[ElemT]]
 
 
-class IndexSetBase(Generic[ElemT]):
+def _is_non_str_iterable(value: object) -> TypeGuard[Iterable[Any]]:
+    """Return whether `value` is an iterable other than `str`.
+
+    Parameters
+    ----------
+    value : object
+
+    Returns
+    -------
+    bool
+    """
+    return isinstance(value, Iterable) and not isinstance(value, str)
+
+
+def _is_tuple(value: object) -> TypeGuard[tuple[Any, ...]]:
+    """Return whether `value` is a `tuple`.
+
+    Parameters
+    ----------
+    value : object
+
+    Returns
+    -------
+    bool
+    """
+    return isinstance(value, tuple)
+
+
+def _is_indexset_nd(obj: object) -> TypeGuard[IndexSetND[Any]]:
+    """Return whether `obj` is an `IndexSetND` instance.
+
+    Parameters
+    ----------
+    obj : object
+
+    Returns
+    -------
+    bool
+    """
+    return isinstance(obj, IndexSetND)
+
+
+class IndexSetBase(MutableSequence[ElemT]):
     """Base class for custom list-like data structures to define index-sets.
 
     Provides implementations for:
@@ -112,6 +164,99 @@ class IndexSetBase(Generic[ElemT]):
             raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
         return unique
 
+    def _ensure_unique_element(self, elem: ElemT) -> None:
+        """Raise ValueError if `elem` is already present in ``_set``.
+
+        Parameters
+        ----------
+        elem : element
+
+        Raises
+        ------
+        ValueError
+            If the element is already present in the IndexSet.
+        """
+        if elem in self._set:
+            raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
+
+    def _add_unique_element(self, elem: ElemT) -> None:
+        """Add a validated unique `elem` to ``_set``.
+
+        Parameters
+        ----------
+        elem : element
+        """
+        self._set.add(elem)
+
+    def _intersection_list(self, *others: Iterable[object]) -> list[ElemT]:
+        """Return elements in ``self._list`` common to all ``others``, preserving order.
+
+        Parameters
+        ----------
+        *others : iterable
+            Iterables to intersect with.
+
+        Returns
+        -------
+        list
+            Elements present in both ``self`` and all ``others``, in ``self``'s order.
+        """
+        common = self._set.intersection(*others)
+        return [x for x in self._list if x in common]
+
+    def _difference_list(self, *others: Iterable[object]) -> list[ElemT]:
+        """Return elements in ``self._list`` not in any ``others``, preserving order.
+
+        Parameters
+        ----------
+        *others : iterable
+            Iterables whose elements should be excluded.
+
+        Returns
+        -------
+        list
+            Remaining elements in ``self``'s order.
+        """
+        remaining = self._set.difference(*others)
+        return [x for x in self._list if x in remaining]
+
+    def _union_list(self, *others: Iterable[Any]) -> list[Any]:
+        """Return unique elements from ``self._list`` followed by ``others``, preserving order.
+
+        Parameters
+        ----------
+        *others : iterable
+            Iterables whose elements should be appended if not already seen.
+
+        Returns
+        -------
+        list
+            Combined unique elements in first-seen order.
+        """
+        seen: dict[Any, None] = dict.fromkeys(self._list)
+        for other in others:
+            seen.update(dict.fromkeys(other))
+        return list(seen)
+
+    def _symmetric_difference_list(self, other: Iterable[Any]) -> list[Any]:
+        """Return elements in either ``self`` or ``other`` but not both, preserving order.
+
+        Parameters
+        ----------
+        other : iterable
+            Iterable to take symmetric difference with.
+
+        Returns
+        -------
+        list
+            Elements from ``self._list`` not in ``other``, followed by elements from ``other``
+            not in ``self``.
+        """
+        other_dict: dict[Any, None] = dict.fromkeys(other)
+        return [x for x in self._list if x not in other_dict] + [
+            x for x in other_dict if x not in self._set
+        ]
+
     def _validate_elements(self, elems: list[ElemT]) -> bool:
         """Validate all elements of a list.
 
@@ -136,89 +281,83 @@ class IndexSetBase(Generic[ElemT]):
         """
         self._set.difference_update(elems)
 
-    def _raise_op_not_supported_err(self, op_name: str) -> NoReturn:
-        """Raise a type error for an unsupported operation.
-
-        Parameters
-        ----------
-        op_name : str
-        """
-        raise TypeError(
-            f'`{op_name}` is only supported between two instances of {self.__class__.__name__}'
-        )
-
-    def __lt__(self, other: Self, /) -> bool:
-        # Rich comparison `self < other' (proper subset), if other is also of the same type.
-        if not isinstance(other, self.__class__):
-            self._raise_op_not_supported_err('<')
-        return self._set < other._set
-
-    def __le__(self, other: Self, /) -> bool:
-        # Rich comparison `self <= other` (subset), if other is also of the same type.
-        if not isinstance(other, self.__class__):
-            self._raise_op_not_supported_err('<=')
-        return self._set <= other._set
-
     def __eq__(self, other: object, /) -> bool:
         # Rich comparison `self == other` (equivalence), if other is also of the same type.
         if not isinstance(other, self.__class__):
-            self._raise_op_not_supported_err('==')
+            return NotImplemented
         return self._set == other._set
 
     def __ne__(self, other: object, /) -> bool:
         # Rich comparison `self != other` (non-equivalence), if other is also of the same type.
         if not isinstance(other, self.__class__):
-            self._raise_op_not_supported_err('!=')
+            return NotImplemented
         return self._set != other._set
 
-    def __gt__(self, other: Self, /) -> bool:
-        # Rich comparison `self > other` (proper superset), if other is also of the same type.
-        if not isinstance(other, self.__class__):
-            self._raise_op_not_supported_err('>')
-        return self._set > other._set
+    def _concat_list(self, other: Iterable[Any]) -> list[Any]:
+        """Validate and concatenate elements from another iterable onto ``self._list``.
 
-    def __ge__(self, other: Self, /) -> bool:
-        # Rich comparison `self >= other` (superset), if other is also of the same type.
-        if not isinstance(other, self.__class__):
-            self._raise_op_not_supported_err('>=')
-        return self._set >= other._set
+        Parameters
+        ----------
+        other : iterable
+            Elements to append.
 
-    def __add__(self, other: Iterable[Any], /) -> Self:
-        # Concatenate `self` with `other` and return a new instance.
-        if other:  # is pouplated
-            try:
-                lst_other = list(other)
-            except TypeError:
-                raise TypeError(
-                    f'can only concatenate an iterable to {self.__class__.__name__}'
-                ) from None
-            if self._list:  # is pouplated
-                if self._validate_elements(lst_other):
-                    return self.__class__(self._list + lst_other)
-            return self.__class__(lst_other)
-        return self.__class__(self._list)
+        Returns
+        -------
+        list
+            New list with the concatenated elements.
 
-    def __iadd__(self, other: Iterable[Any], /) -> Self:
+        Raises
+        ------
+        TypeError
+            If `other` is not an iterable or contains invalid element types.
+        ValueError
+            If any element is invalid.
+        """
+        try:
+            lst_other = list(other)
+        except TypeError:
+            raise TypeError(
+                f'can only concatenate an iterable to {self.__class__.__name__}'
+            ) from None
+        if lst_other:
+            self._validate_elements(lst_other)
+            return self._list + lst_other
+        return self._list.copy()
+
+    def _extend_validated(self, new: list[ElemT]) -> None:
+        """Validate and append a batch of elements in O(m) time.
+
+        Parameters
+        ----------
+        new : list
+            Elements to validate and append.
+        """
+        if new and self._validate_elements(new):
+            if not self._set.isdisjoint(new):
+                raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
+            new_set = self._ensure_no_duplicates(new)
+            self._set.update(new_set)
+            self._list.extend(new)
+
+    @override
+    def __iadd__(self, other: Iterable[ElemT], /) -> Self:
         # Concatenate `self` with `other`, in-place.
-        if other:  # is pouplated
-            try:
-                lst_other = list(other)
-            except TypeError:
-                raise TypeError(
-                    f'can only concatenate an iterable to {self.__class__.__name__}'
-                ) from None
-            if self._validate_elements(lst_other):
-                added = self._list + lst_other
-                self._set = self._ensure_no_duplicates(added)
-                self._list = added
+        try:
+            new = list(other)
+        except TypeError:
+            raise TypeError(
+                f'can only concatenate an iterable to {self.__class__.__name__}'
+            ) from None
+        self._extend_validated(new)
         return self
 
     @overload
-    def __getitem__(self, index: SupportsIndex, /) -> ElemT: ...
+    def __getitem__(self, index: SupportsIndex, /) -> ElemT: ...  # numpydoc ignore=GL08
 
     @overload
-    def __getitem__(self, index: slice, /) -> list[ElemT]: ...
+    def __getitem__(self, index: slice, /) -> list[ElemT]: ...  # numpydoc ignore=GL08
 
+    @override
     def __getitem__(self, index: SupportsIndex | slice, /) -> ElemT | list[ElemT]:
         # Get element(s) at particular position index or slice.
         try:
@@ -238,12 +377,11 @@ class IndexSetBase(Generic[ElemT]):
                 old: ElemT = self._list[index]  # access old elem at given position index
             except IndexError:
                 raise IndexError('position index out of range') from None
-            try:
-                self._list[index] = elem
-                self._set = self._ensure_no_duplicates(self._list)
-            except ValueError:
-                self._list[index] = old  # restore the old element
-                raise
+            if elem in self._set and elem != old:
+                raise ValueError(f'input introduced duplicates in {self.__class__.__name__}')
+            self._list[index] = elem
+            self._set.discard(old)
+            self._add_unique_element(elem)
 
     def _setitem_slice(self, index: slice, elem: Iterable[ElemT], /) -> None:
         # __setitem__ implementation for `slice` input.
@@ -251,22 +389,16 @@ class IndexSetBase(Generic[ElemT]):
             lst_elem = list(elem)
         except TypeError:
             raise TypeError('can only assign an iterable') from None
-        if self._validate_elements(lst_elem):
-            new = lst_elem
-            old = self._list.copy()  # copy the list before changing
-            try:
-                self._list[index] = new
-                self._set = self._ensure_no_duplicates(self._list)
-            except ValueError:
-                self._list = old  # restore the list
-                raise
+        if not lst_elem or self._validate_elements(lst_elem):
+            updated = self._list.copy()
+            updated[index] = lst_elem
+            if updated:
+                self._set = self._ensure_no_duplicates(updated)
+                self._list = updated
+            else:
+                self.clear()
 
-    @overload
-    def __setitem__(self, index: SupportsIndex, elem: ElemT, /) -> None: ...
-
-    @overload
-    def __setitem__(self, index: slice, elem: Iterable[ElemT], /) -> None: ...
-
+    @override
     def __setitem__(self, index: SupportsIndex | slice, elem: ElemT | Iterable[ElemT], /) -> None:
         # Assign element(s) at particular position index or slice.
         match index:
@@ -279,40 +411,59 @@ class IndexSetBase(Generic[ElemT]):
                     f'position indices must be integers or slices, not {type(index).__name__}'
                 )
 
+    @override
     def __delitem__(self, index: SupportsIndex | slice, /) -> None:
         # Remove element(s) at particular position index or slice.
         try:
             match index:
                 case SupportsIndex():
-                    old_single = self._list[index]  # save old element
-                    self._remove_elements([old_single])
+                    old = [self._list[index]]  # save old element
                 case slice():
-                    old_multiple = self._list[index]  # save old elements
-                    self._remove_elements(old_multiple)
+                    old = self._list[index]  # save old elements
                 case _:
                     raise TypeError(
                         f'position indices must be integers or slices, not {type(index).__name__}'
                     )
             del self._list[index]
+            self._remove_elements(old)
         except IndexError:
             raise IndexError('position index out of range') from None
 
-    def __contains__(self, elem: ElemT, /) -> bool:
+    @override
+    def __contains__(self, elem: object, /) -> bool:
         # Set membership test: `element in self`.
         return self._set.__contains__(elem)
 
+    @override
     def __iter__(self) -> Iterator[ElemT]:
         # Iterate over `self`.
         return iter(self._list)
 
+    @override
     def __reversed__(self) -> Iterator[ElemT]:
         # Iterate over `self` in reverse.
         return reversed(self._list)
 
+    @override
     def __len__(self) -> int:
         # Get the length of `self`.
         return len(self._list)
 
+    @override
+    def count(self, value: object, /) -> int:
+        """Return the number of occurrences of a value in the IndexSet (0 or 1).
+
+        Parameters
+        ----------
+        value : object
+
+        Returns
+        -------
+        int
+        """
+        return int(value in self._set)
+
+    @override
     def index(
         self, elem: ElemT, start: SupportsIndex = 0, end: SupportsIndex = sys.maxsize, /
     ) -> int:
@@ -335,11 +486,14 @@ class IndexSetBase(Generic[ElemT]):
         ValueError
             If the element is not found.
         """
+        if elem not in self._set:
+            raise ValueError(f'`{elem}` not in {self.__class__.__name__}')
         try:
             return self._list.index(elem, start, end)
         except ValueError:
             raise ValueError(f'`{elem}` not in {self.__class__.__name__}') from None
 
+    @override
     def append(self, elem: ElemT, /) -> None:
         """Append an element to the end of the IndexSet, in-place.
 
@@ -349,6 +503,8 @@ class IndexSetBase(Generic[ElemT]):
 
         Raises
         ------
+        TypeError
+            If the element has an invalid type.
         ValueError
             If the element is invalid.
         ValueError
@@ -356,9 +512,11 @@ class IndexSetBase(Generic[ElemT]):
         """
         new = [elem]
         if self._validate_elements(new):
-            self._set = self._ensure_no_duplicates(self._list + new)
+            self._ensure_unique_element(elem)
+            self._add_unique_element(elem)
             self._list.append(elem)
 
+    @override
     def extend(self, elems: Iterable[ElemT], /) -> None:
         """Extend the IndexSet by appending elements from an iterable, in-place.
 
@@ -368,6 +526,8 @@ class IndexSetBase(Generic[ElemT]):
 
         Raises
         ------
+        TypeError
+            If `elems` is not an iterable or any element has an invalid type.
         ValueError
             If any element is invalid.
         ValueError
@@ -377,10 +537,9 @@ class IndexSetBase(Generic[ElemT]):
             new = list(elems)
         except TypeError:
             raise TypeError(f'can only extend {self.__class__.__name__} with an iterable') from None
-        if self._validate_elements(new):
-            self._set = self._ensure_no_duplicates(self._list + new)
-            self._list.extend(new)
+        self._extend_validated(new)
 
+    @override
     def insert(self, index: SupportsIndex, elem: ElemT, /) -> None:
         """Insert an element at a position index in the IndexSet.
 
@@ -391,20 +550,24 @@ class IndexSetBase(Generic[ElemT]):
 
         Raises
         ------
+        TypeError
+            If `index` is not an integer or `elem` has an invalid type.
         ValueError
             If the element is invalid.
         ValueError
             If the element is already present in the IndexSet (introduces a duplicate).
         """
         match index:
-            case int():
+            case SupportsIndex():
                 elems = [elem]
                 if self._validate_elements(elems):
-                    self._set = self._ensure_no_duplicates(self._list + elems)
+                    self._ensure_unique_element(elem)
                     self._list.insert(index, elem)
+                    self._add_unique_element(elem)
             case _:
                 raise TypeError(f'position index must be an integer, not {type(index).__name__}')
 
+    @override
     def remove(self, elem: ElemT, /) -> None:
         """Remove an element from the IndexSet, in-place.
 
@@ -417,13 +580,13 @@ class IndexSetBase(Generic[ElemT]):
         ValueError
             If the element is not present in the IndexSet.
         """
-        try:
-            self._list.remove(elem)
-            self._remove_elements([elem])
-        except ValueError:
-            raise ValueError(f'`{elem}` not in {self.__class__.__name__}') from None
+        if elem not in self._set:
+            raise ValueError(f'`{elem}` not in {self.__class__.__name__}')
+        self._list.remove(elem)
+        self._remove_elements([elem])
 
-    def pop(self, index: int = -1, /) -> ElemT:
+    @override
+    def pop(self, index: SupportsIndex = -1, /) -> ElemT:
         """Remove and return the element at a position index in the IndexSet.
 
         Parameters
@@ -446,6 +609,7 @@ class IndexSetBase(Generic[ElemT]):
         self._remove_elements([elem])
         return elem
 
+    @override
     def clear(self) -> None:
         """Remove all elements from the IndexSet."""
         if self._list:  # is pouplated
@@ -474,13 +638,40 @@ class IndexSetBase(Generic[ElemT]):
             When the IndexSet has non-comparable elements i.e., heterogeneous data types like `int`
             and `str` within the same IndexSet.
         """
-        self._list.sort(key=key, reverse=reverse)
+        self._sort_impl(key=key, reverse=reverse)
 
+    def _sort_impl(
+        self,
+        *,
+        key: Callable[[ElemT], SupportsRichComparison] | None = None,
+        reverse: bool = False,
+    ) -> None:
+        """Sort the internal element list in place.
+
+        Parameters
+        ----------
+        key : function, optional
+            Key extraction function passed to ``list.sort``.
+        reverse : bool, default ``False``
+            Whether to sort in descending order.
+
+        Raises
+        ------
+        TypeError
+            When the IndexSet has non-comparable elements i.e., heterogeneous data types like `int`
+            and `str` within the same IndexSet.
+        """
+        if key is None:
+            cast('list[SupportsRichComparison]', self._list).sort(reverse=reverse)
+        else:
+            self._list.sort(key=key, reverse=reverse)
+
+    @override
     def reverse(self) -> None:
         """Reverse the order of elements of the IndexSet, in-place."""
         self._list.reverse()
 
-    def isdisjoint(self, other: Iterable[Any]) -> bool:
+    def isdisjoint(self, other: Iterable[object]) -> bool:
         """Whether the IndexSet has no elements in common with another iterable, or not.
 
         Parameters
@@ -512,9 +703,13 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
     Raises
     ------
     TypeError
+        If `iterable` is not iterable.
+    TypeError
         If the input contains non-scalar element(s) (any iterable except string).
+    TypeError
+        If `name` is not a string.
     ValueError
-        If the input includes (or creates) duplicate elements.
+        If the input includes duplicate elements.
 
     See Also
     --------
@@ -572,7 +767,7 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
 
         Returns
         -------
-        str
+        str or None
         """
         return self._name
 
@@ -601,8 +796,205 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         p.text(f'{self._get_repr_header()}\n')
         p.pretty(self._list)
 
+    @classmethod
+    def from_series(
+        cls,
+        series: pd.Series[Any],
+        *,
+        name: str | None = None,
+    ) -> IndexSet1D[Any]:
+        """Create an IndexSet1D from a pandas Series.
+
+        Parameters
+        ----------
+        series : Series
+            Input pandas Series whose values form the IndexSet1D.
+        name : str, optional
+            Name for the IndexSet. If not provided, defaults to the Series' `name` attribute
+            (as str) if set, or None.
+
+        Returns
+        -------
+        IndexSet1D
+
+        Raises
+        ------
+        ValueError
+            If the Series contains duplicate values.
+        TypeError
+            If the Series contains non-scalar values (any iterable except string).
+
+        See Also
+        --------
+        IndexSet1D.from_dataframe : Create an IndexSet1D from a pandas DataFrame column.
+        IndexSet1D.from_index : Create an IndexSet1D from a pandas Index.
+        IndexSetND.from_dataframe : Create an IndexSetND from a pandas DataFrame.
+        IndexSetND.from_index : Create an IndexSetND from a pandas MultiIndex.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import IndexSet1D
+        >>> s = pd.Series(['Delhi', 'Seattle', 'Tokyo'], name='CITY')
+        >>> IndexSet1D.from_series(s)
+        IndexSet1D: (CITY)
+        ['Delhi', 'Seattle', 'Tokyo']
+        >>> IndexSet1D.from_series(s, name='CUSTOM')
+        IndexSet1D: (CUSTOM)
+        ['Delhi', 'Seattle', 'Tokyo']
+        """
+        if name is None and series.name is not None:
+            name = str(series.name)
+        return IndexSet1D(series, name=name)
+
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        *,
+        column: str,
+        name: str | None = None,
+    ) -> IndexSet1D[Any]:
+        """Create an IndexSet1D from a column of a pandas DataFrame.
+
+        Parameters
+        ----------
+        df : DataFrame
+            Input pandas DataFrame.
+        column : str
+            Name of the column whose values form the IndexSet1D.
+        name : str, optional
+            Name for the IndexSet. If not provided, defaults to `column`.
+
+        Returns
+        -------
+        IndexSet1D
+
+        Raises
+        ------
+        KeyError
+            If `column` is not found in DataFrame columns.
+        ValueError
+            If the column contains duplicate values.
+        TypeError
+            If the column contains non-scalar values (any iterable except string).
+
+        See Also
+        --------
+        IndexSet1D.from_series : Create an IndexSet1D from a pandas Series.
+        IndexSet1D.from_index : Create an IndexSet1D from a pandas Index.
+        IndexSetND.from_dataframe : Create an IndexSetND from a pandas DataFrame.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import IndexSet1D
+        >>> df = pd.DataFrame({'CITY': ['Delhi', 'Seattle', 'Tokyo'], 'POP': [32, 4, 37]})
+        >>> IndexSet1D.from_dataframe(df, column='CITY')
+        IndexSet1D: (CITY)
+        ['Delhi', 'Seattle', 'Tokyo']
+        >>> IndexSet1D.from_dataframe(df, column='CITY', name='CUSTOM')
+        IndexSet1D: (CUSTOM)
+        ['Delhi', 'Seattle', 'Tokyo']
+        """
+        s = df[column]
+        return cls.from_series(s, name=name if name is not None else column)
+
+    @classmethod
+    def from_index(
+        cls,
+        index: pd.Index[Any],
+        *,
+        name: str | None = None,
+    ) -> IndexSet1D[Any]:
+        """Create an IndexSet1D from a pandas Index.
+
+        Parameters
+        ----------
+        index : Index
+            Input pandas single-level Index whose values form the IndexSet1D.
+        name : str, optional
+            Name for the IndexSet. If not provided, defaults to the Index's `name` attribute
+            (as str) if set, or None.
+
+        Returns
+        -------
+        IndexSet1D
+
+        Raises
+        ------
+        ValueError
+            If the Index contains duplicate values.
+        TypeError
+            If the Index has non-scalar values (any iterable except string) or is a MultiIndex.
+
+        See Also
+        --------
+        IndexSet1D.from_dataframe : Create an IndexSet1D from a pandas DataFrame column.
+        IndexSet1D.from_series : Create an IndexSet1D from a pandas Series.
+        IndexSetND.from_dataframe : Create an IndexSetND from a pandas DataFrame.
+        IndexSetND.from_index : Create an IndexSetND from a pandas MultiIndex.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import IndexSet1D
+        >>> idx = pd.Index(['WH-A', 'WH-B', 'WH-C'], name='WAREHOUSE')
+        >>> IndexSet1D.from_index(idx)
+        IndexSet1D: (WAREHOUSE)
+        ['WH-A', 'WH-B', 'WH-C']
+        >>> IndexSet1D.from_index(idx, name='CUSTOM')
+        IndexSet1D: (CUSTOM)
+        ['WH-A', 'WH-B', 'WH-C']
+        """
+        if getattr(index, 'nlevels', 1) > 1:
+            raise TypeError('MultiIndex is not supported by IndexSet1D; use IndexSetND.from_index')
+        if name is None and index.name is not None:
+            name = str(index.name)
+        return IndexSet1D(index, name=name)
+
     @staticmethod
-    def _check_allscalars(elems: list[Elem1DT]) -> None:
+    def _from_validated(
+        elems: list[Elem1DU],
+        elem_set: set[Elem1DU],
+        *,
+        name: str | None = None,
+    ) -> IndexSet1D[Elem1DU]:
+        """Construct an IndexSet1D directly from pre-validated data.
+
+        Parameters
+        ----------
+        elems : list
+            Validated list of unique scalar elements.
+        elem_set : set
+            Set matching `elems`.
+        name : str, optional
+            Optional dimension name.
+
+        Returns
+        -------
+        IndexSet1D
+        """
+        obj = cast('IndexSet1D[Elem1DU]', object.__new__(IndexSet1D))
+        obj.name = name
+        obj._list = elems
+        obj._set = elem_set
+        return obj
+
+    def copy(self) -> IndexSet1D[Elem1DT]:
+        """Return a shallow copy of the IndexSet1D.
+
+        Returns
+        -------
+        IndexSet1D
+        """
+        return IndexSet1D._from_validated(self._list.copy(), self._set.copy(), name=self._name)
+
+    def __copy__(self) -> IndexSet1D[Elem1DT]:
+        return self.copy()
+
+    @staticmethod
+    def _check_allscalars(elems: list[Any]) -> None:
         """Check if a list contains all 1-dim scalar elements (no iterables except string).
 
         Parameters
@@ -614,8 +1006,7 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         TypeError
             If the list contains non-scalar element(s) (any iterable except string).
         """
-        if any((isinstance(x, Iterable) and not isinstance(x, str)) for x in elems):
-            raise TypeError('input introduced non-scalar element(s) (no iterables except string)')
+        _check_all_scalars(elems, noun='element')
 
     @override
     def _validate_elements(self, elems: list[Elem1DT]) -> bool:
@@ -640,7 +1031,35 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         self._check_allscalars(elems)
         return True
 
-    def intersection(self, *others: Iterable[Any]) -> IndexSet1D[Elem1DT]:
+    def __lt__(self, other: IndexSet1D[Elem1DU], /) -> bool:
+        # Rich comparison `self < other` (proper subset), if other is also of the same type.
+        if not isinstance(other, IndexSet1D):
+            return NotImplemented
+        return self._set < other._set
+
+    def __le__(self, other: IndexSet1D[Elem1DU], /) -> bool:
+        # Rich comparison `self <= other` (subset), if other is also of the same type.
+        if not isinstance(other, IndexSet1D):
+            return NotImplemented
+        return self._set <= other._set
+
+    def __gt__(self, other: IndexSet1D[Elem1DU], /) -> bool:
+        # Rich comparison `self > other` (proper superset), if other is also of the same type.
+        if not isinstance(other, IndexSet1D):
+            return NotImplemented
+        return self._set > other._set
+
+    def __ge__(self, other: IndexSet1D[Elem1DU], /) -> bool:
+        # Rich comparison `self >= other` (superset), if other is also of the same type.
+        if not isinstance(other, IndexSet1D):
+            return NotImplemented
+        return self._set >= other._set
+
+    def __add__(self, other: Iterable[Elem1DU], /) -> IndexSet1D[Elem1DT | Elem1DU]:
+        # Concatenate `self` with `other` and return a new instance.
+        return IndexSet1D(self._concat_list(other), name=self.name)
+
+    def intersection(self, *others: Iterable[object]) -> IndexSet1D[Elem1DT]:
         """Return a new IndexSet1D with elements common to the IndexSet1D and all others.
 
         The new IndexSet1D will have the same `name` attribute as the original.
@@ -653,7 +1072,8 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         -------
         IndexSet1D
         """
-        return IndexSet1D(self._set.intersection(*others), name=self.name)
+        elems = self._intersection_list(*others)
+        return IndexSet1D._from_validated(elems, set(elems), name=self._name)
 
     def union(self, *others: Iterable[Elem1DU]) -> IndexSet1D[Elem1DT | Elem1DU]:
         """Return a new IndexSet1D with elements from the IndexSet1D and all others.
@@ -667,10 +1087,16 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         Returns
         -------
         IndexSet1D
-        """
-        return IndexSet1D(self._set.union(*others), name=self.name)
 
-    def difference(self, *others: Iterable[Any]) -> IndexSet1D[Elem1DT]:
+        Raises
+        ------
+        TypeError
+            If any input in `others` is not iterable or introduces non-scalar element(s) (any
+            iterable except string).
+        """
+        return IndexSet1D(self._union_list(*others), name=self.name)
+
+    def difference(self, *others: Iterable[object]) -> IndexSet1D[Elem1DT]:
         """Return a new IndexSet1D with elements in the IndexSet1D that are not in the others.
 
         The new IndexSet1D will have the same `name` attribute as the original.
@@ -683,9 +1109,10 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         -------
         IndexSet1D
         """
-        return IndexSet1D(self._set.difference(*others), name=self.name)
+        elems = self._difference_list(*others)
+        return IndexSet1D._from_validated(elems, set(elems), name=self._name)
 
-    def symmetric_difference(self, other: Iterable[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    def symmetric_difference(self, other: Iterable[Elem1DU]) -> IndexSet1D[Elem1DT | Elem1DU]:
         """Return a new IndexSet1D with elements in either the IndexSet1D or other but not both.
 
         The new IndexSet1D will have the same `name` attribute as the original.
@@ -697,76 +1124,121 @@ class IndexSet1D(IndexSetBase[Elem1DT]):
         Returns
         -------
         IndexSet1D
-        """
-        return IndexSet1D(self._set.symmetric_difference(other), name=self.name)
 
-    def __and__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+        Raises
+        ------
+        TypeError
+            If `other` is not iterable or introduces non-scalar element(s) (any iterable except
+            string).
+        """
+        return IndexSet1D(self._symmetric_difference_list(other), name=self.name)
+
+    def __and__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT]:
         # Set operation `self & other` (intersection), if other is also of the same type.
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('&')
-        return IndexSet1D(self._set & other._set, name=self.name)
+            return NotImplemented
+        elems = self._intersection_list(other._set)
+        return IndexSet1D._from_validated(elems, set(elems), name=self._name)
 
-    def __iand__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    def __iand__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT]:
         # In-place set operation `self &= other` (intersection), if other is also of the same type.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('&=')
+            return NotImplemented
 
+        self._list = self._intersection_list(other._set)
         self._set &= other._set
-        self._list = list(self._set)
 
         return self
 
-    def __or__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    def __or__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT | Elem1DU]:
         # Set operation `self | other` (union), if other is also of the same type.
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('|')
-        return IndexSet1D(self._set | other._set, name=self.name)
+            return NotImplemented
+        elems: list[Elem1DT | Elem1DU] = [
+            *self._list,
+            *(x for x in other._list if x not in self._set),
+        ]
+        return IndexSet1D._from_validated(elems, self._set | other._set, name=self._name)
 
-    def __ior__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    # mypy rejects invariant __ior__ when __or__ has a widening Elem1DU overload
+    def __ior__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:  # type: ignore[misc]
         # In-place set operation `self |= other` (union), if other is also of the same type.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('|=')
+            return NotImplemented
 
+        self._list.extend(x for x in other._list if x not in self._set)
         self._set |= other._set
-        self._list = list(self._set)
 
         return self
 
-    def __sub__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    def __sub__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT]:
         # Set operation `self - other` (difference), if other is also of the same type.
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('-')
-        return IndexSet1D(self._set - other._set, name=self.name)
+            return NotImplemented
+        elems = [x for x in self._list if x not in other._set]
+        return IndexSet1D._from_validated(elems, self._set - other._set, name=self._name)
 
-    def __isub__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    def __isub__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT]:
         # In-place set operation `self -= other` (difference), if other is also of the same type.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('-=')
+            return NotImplemented
 
+        self._list = [x for x in self._list if x not in other._set]
         self._set -= other._set
-        self._list = list(self._set)
 
         return self
 
-    def __xor__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    def __xor__(self, other: IndexSet1D[Elem1DU]) -> IndexSet1D[Elem1DT | Elem1DU]:
         # Set operation `self ^ other` (symmetric difference), if other is also of the same type.
         # Returns a new instance with the same `name` attribute.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('^')
-        return IndexSet1D(self._set ^ other._set, name=self.name)
+            return NotImplemented
+        elems: list[Elem1DT | Elem1DU] = [
+            *(x for x in self._list if x not in other._set),
+            *(x for x in other._list if x not in self._set),
+        ]
+        return IndexSet1D._from_validated(elems, self._set ^ other._set, name=self._name)
 
-    def __ixor__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:
+    # mypy rejects invariant __ixor__ when __xor__ has a widening Elem1DU overload
+    def __ixor__(self, other: IndexSet1D[Elem1DT]) -> IndexSet1D[Elem1DT]:  # type: ignore[misc]
         # In-place set operation `self ^= other` (sym diff), if other is also of the same type.
         if not isinstance(other, IndexSet1D):
-            self._raise_op_not_supported_err('^=')
+            return NotImplemented
 
+        self._list = [x for x in self._list if x not in other._set] + [
+            x for x in other._list if x not in self._set
+        ]
         self._set ^= other._set
-        self._list = list(self._set)
 
         return self
+
+    @override
+    def sort(
+        self,
+        *,
+        key: Callable[[Elem1DT], SupportsRichComparison] | None = None,
+        reverse: bool = False,
+    ) -> None:
+        """Sort the IndexSet in ascending order, in-place.
+
+        Parameters
+        ----------
+        key : function, optional
+            Function to be applied to each element to get comparison keys for sorting order, by
+            default ``None``.
+        reverse : bool, default ``False``
+            Whether to sort in descending order.
+
+        Raises
+        ------
+        TypeError
+            When the IndexSet has non-comparable elements i.e., heterogeneous data types like `int`
+            and `str` within the same IndexSet.
+        """
+        super()._sort_impl(key=key, reverse=reverse)
 
 
 class IndexSetND(IndexSetBase[ElemNDT]):
@@ -791,16 +1263,25 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
         See examples below.
 
-    names : sequence[str], optional
+    names : sequence of str, optional
         Names to refer to each dimension of N-dim tuple elements - not used internally, and solely
         for user reference.
 
     Raises
     ------
     TypeError
+        If any input in `iterables` is not iterable.
+    TypeError
         If input includes (or creates) non-tuple element(s).
+    TypeError
+        If input includes (or creates) tuple element(s) containing non-scalar value(s) (any
+        iterable except string).
+    TypeError
+        If `names` is not a sequence of strings.
     ValueError
         If input includes (or creates) tuple elements of different lengths.
+    ValueError
+        If input includes (or creates) tuple elements of length less than 2.
     ValueError
         If input includes (or creates) duplicate elements.
 
@@ -865,149 +1346,37 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
     __slots__ = ('_names', '_tuplelen', '_index_groups')
 
-    @overload  # 2 / 3 / 4 / 5 / ...
     def __init__(
-        self: Self,
-        __iterable: Iterable[ElemNDT],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 2 = 1 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2]],
-        __iterable1: Iterable[_T1],
-        __iterable2: Iterable[_T2],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 3 = 2 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3]],
-        __iterable1: Iterable[tuple[_T1, _T2]],
-        __iterable2: Iterable[_T3],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 3 = 1 + 2
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3]],
-        __iterable1: Iterable[_T1],
-        __iterable2: Iterable[tuple[_T2, _T3]],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 3 = 1 + 1 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3]],
-        __iterable1: Iterable[_T1],
-        __iterable2: Iterable[_T2],
-        __iterable3: Iterable[_T3],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 4 = 3 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3, _T4]],
-        __iterable1: Iterable[tuple[_T1, _T2, _T3]],
-        __iterable2: Iterable[_T4],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 4 = 2 + 2
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3, _T4]],
-        __iterable1: Iterable[tuple[_T1, _T2]],
-        __iterable2: Iterable[tuple[_T3, _T4]],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 4 = 2 + 1 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3, _T4]],
-        __iterable1: Iterable[tuple[_T1, _T2]],
-        __iterable2: Iterable[_T3],
-        __iterable3: Iterable[_T4],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 4 = 1 + 3
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3, _T4]],
-        __iterable1: Iterable[_T1],
-        __iterable2: Iterable[tuple[_T2, _T3, _T4]],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 4 = 1 + 2 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3, _T4]],
-        __iterable1: Iterable[_T1],
-        __iterable2: Iterable[tuple[_T2, _T3]],
-        __iterable3: Iterable[_T4],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 4 = 1 + 1 + 1 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3, _T4]],
-        __iterable1: Iterable[_T1],
-        __iterable2: Iterable[_T2],
-        __iterable3: Iterable[_T3],
-        __iterable4: Iterable[_T4],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # 5 = 1 + 1 + 1 + 1 + 1
-    def __init__(
-        self: IndexSetND[tuple[_T1, _T2, _T3, _T4, _T5]],
-        __iterable1: Iterable[_T1],
-        __iterable2: Iterable[_T2],
-        __iterable3: Iterable[_T3],
-        __iterable4: Iterable[_T4],
-        __iterable5: Iterable[_T5],
-        *,
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    @overload  # catch-all for everything else
-    def __init__(
-        self: IndexSetND[tuple[Any, ...]],
+        self,
         *iterables: Iterable[Any],
-        names: Sequence[str] | None = ...,
-    ) -> None: ...
-
-    def __init__(self, *iterables: Iterable[Any], names: Sequence[str] | None = None) -> None:
+        names: SequenceNotStr[str] | None = None,
+    ) -> None:
+        self._names: list[str] | None = None
         self.names = names
 
         self._index_groups: dict[tuple[int, ...], IndexGroup[ElemNDT]] = {}
         """Cache of index groups for efficient `subset` and `squeeze` operations."""
 
-        self._tuplelen: int
-        """Length of each tuple element."""
+        self._tuplelen: int | None = None
+        """Length of each tuple element, or None when empty."""
 
         if iterables:  # is populated
             type_error_msg = f'{self.__class__.__name__} expected iterable input(s)'
+            elems: list[Any]
 
             if len(iterables) > 1:
                 try:
-                    elems: list[tuple[Any, ...]] = list(product(*iterables))
+                    elems = list(product(*iterables))
                 except TypeError:
                     raise TypeError(type_error_msg) from None
 
                 if elems:  # is populated
                     # if product combinations are nested iterables, flatten to tuple elements
-                    if any(isinstance(i, Iterable) and not isinstance(i, str) for i in elems[0]):
+                    if any(
+                        isinstance(i, Iterable) and not isinstance(i, str)
+                        for elem in elems
+                        for i in elem
+                    ):
                         elems = [tuple(self._flatten(x)) for x in elems]
 
             else:
@@ -1016,11 +1385,10 @@ class IndexSetND(IndexSetBase[ElemNDT]):
                 except TypeError:
                     raise TypeError(type_error_msg) from None
 
-                # if elements are non-tuple iterables, coerce them to tuple elements
+                # if elements are non-tuple sequences (excl. str/bytes-like), coerce to tuples
                 if elems and all(
-                    not isinstance(elem, tuple)
-                    and not isinstance(elem, str)
-                    and isinstance(elem, Collection)
+                    isinstance(elem, Sequence)
+                    and not isinstance(elem, (tuple, *_NON_SEQ_BYTES_STR_TYPES))
                     for elem in elems
                 ):
                     elems = [tuple(elem) for elem in elems]
@@ -1041,21 +1409,13 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
         Returns
         -------
-        sequence[str]
+        sequence of str or None
         """
-        return self._names
+        return self._names.copy() if self._names is not None else None
 
     @names.setter
-    def names(self, value: Sequence[str] | None) -> None:
-        match value:
-            case None:
-                self._names = None
-            case str():
-                raise TypeError('`names` should be a sequence of strings')
-            case Sequence() if all(isinstance(name, str) for name in value):
-                self._names = list(value)
-            case _:
-                raise TypeError('`names` should be a sequence of strings')
+    def names(self, value: SequenceNotStr[str] | None) -> None:
+        self._names = _validate_str_sequence(value, 'names')
 
     def _get_repr_header(self) -> str:
         # Header for repr.
@@ -1074,12 +1434,262 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         p.text(f'{self._get_repr_header()}\n')
         p.pretty(self._list)
 
-    def __le__(self, other: Self | tuple[IndexSet1D[Any], ...], /) -> bool:
+    @classmethod
+    def from_dataframe(
+        cls,
+        df: pd.DataFrame,
+        *,
+        columns: SequenceNotStr[str] | None = None,
+        names: SequenceNotStr[str] | None = None,
+    ) -> IndexSetND[tuple[Hashable, ...]]:
+        """Create an IndexSetND from a pandas DataFrame.
+
+        Parameters
+        ----------
+        df : DataFrame
+            Input pandas DataFrame whose rows form the tuple elements of the IndexSetND.
+        columns : sequence of str, optional
+            Subset of DataFrame columns to use. If not specified, all columns are used.
+        names : sequence of str, optional
+            Dimension names for the IndexSetND. If not specified, defaults to the DataFrame's
+            column names (as strings).
+
+        Returns
+        -------
+        IndexSetND
+
+        Raises
+        ------
+        ValueError
+            If `columns` is empty.
+        ValueError
+            If the DataFrame or `columns` has fewer than two columns.
+        ValueError
+            If the DataFrame rows contain duplicates.
+        KeyError
+            If any column in `columns` is not found in DataFrame columns.
+        TypeError
+            If the DataFrame contains non-scalar values (any iterable except string).
+
+        See Also
+        --------
+        IndexSetND.from_index : Create an IndexSetND from a pandas MultiIndex.
+        IndexSet1D.from_dataframe : Create an IndexSet1D from a pandas DataFrame column.
+        IndexSet1D.from_series : Create an IndexSet1D from a pandas Series.
+        IndexSet1D.from_index : Create an IndexSet1D from a pandas Index.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import IndexSetND
+        >>> df = pd.DataFrame(
+        ...     {
+        ...         'PRODUCT': ['chair', 'chair', 'desk', 'desk'],
+        ...         'WAREHOUSE': ['WH-A', 'WH-B', 'WH-B', 'WH-C'],
+        ...         'PERIOD': [0, 1, 0, 1],
+        ...     }
+        ... )
+        >>> IndexSetND.from_dataframe(df)
+        IndexSetND: (PRODUCT, WAREHOUSE, PERIOD)
+        [('chair', 'WH-A', 0),
+         ('chair', 'WH-B', 1),
+         ('desk', 'WH-B', 0),
+         ('desk', 'WH-C', 1)]
+        >>> IndexSetND.from_dataframe(df, columns=('PRODUCT', 'PERIOD'), names=['P', 'T'])
+        IndexSetND: (P, T)
+        [('chair', 0),
+         ('chair', 1),
+         ('desk', 0),
+         ('desk', 1)]
+        """
+        if columns is not None:
+            cols = list(columns)
+            if not cols:
+                raise ValueError('`columns` cannot be empty')
+            df = df[cols]
+        if len(df.columns) < 2:
+            raise ValueError(
+                'tuple elements must have length >= 2; use IndexSet1D for 1-dim elements'
+            )
+        if not df.empty:
+            vals_to_check = (
+                df.select_dtypes(exclude=['number', 'datetime', 'datetimetz', 'timedelta'])
+                .to_numpy()
+                .flat
+            )
+            if any(isinstance(i, Iterable) and not isinstance(i, str) for i in vals_to_check):
+                raise TypeError('DataFrame has non-scalar value(s) (no iterables except string)')
+        if names is None:
+            import pandas as pd
+
+            def _is_na(val: Any) -> bool:
+                if _is_tuple(val):
+                    return any(_is_na(item) for item in val)
+                return pd.Series([val], dtype=object).isna().tolist()[0]
+
+            names = None if any(_is_na(x) for x in df.columns) else list(map(str, df.columns))
+        if df.empty:
+            return IndexSetND._from_validated([], set(), names=names)
+        elems: list[tuple[Hashable, ...]] = list(df.itertuples(index=False, name=None))
+        elem_set = set(elems)
+        if len(elem_set) < len(elems):
+            raise ValueError('input introduced duplicates in IndexSetND')
+        return IndexSetND._from_validated(elems, elem_set, names=names, tuplelen=len(df.columns))
+
+    @classmethod
+    def from_index(
+        cls,
+        index: pd.MultiIndex,
+        *,
+        names: SequenceNotStr[str] | None = None,
+    ) -> IndexSetND[tuple[Hashable, ...]]:
+        """Create an IndexSetND from a pandas MultiIndex.
+
+        Parameters
+        ----------
+        index : MultiIndex
+            Input pandas MultiIndex whose tuples form the elements of the IndexSetND.
+        names : sequence of str, optional
+            Dimension names for the IndexSetND. If not specified, defaults to the MultiIndex's
+            level names (as strings).
+
+        Returns
+        -------
+        IndexSetND
+
+        Raises
+        ------
+        ValueError
+            If the MultiIndex contains duplicate tuple elements.
+        TypeError
+            If the index is not a MultiIndex (single-level Index).
+        TypeError
+            If the MultiIndex contains non-scalar values (any iterable except string).
+
+        See Also
+        --------
+        IndexSetND.from_dataframe : Create an IndexSetND from a pandas DataFrame.
+        IndexSet1D.from_dataframe : Create an IndexSet1D from a pandas DataFrame column.
+        IndexSet1D.from_index : Create an IndexSet1D from a pandas Index.
+        IndexSet1D.from_series : Create an IndexSet1D from a pandas Series.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from opti_extensions import IndexSetND
+        >>> mi = pd.MultiIndex.from_tuples(
+        ...     [('EAST', 'WH-A'), ('EAST', 'WH-B'), ('WEST', 'WH-C')],
+        ...     names=('ZONE', 'WAREHOUSE'),
+        ... )
+        >>> IndexSetND.from_index(mi)
+        IndexSetND: (ZONE, WAREHOUSE)
+        [('EAST', 'WH-A'), ('EAST', 'WH-B'), ('WEST', 'WH-C')]
+        >>> IndexSetND.from_index(mi, names=['Z', 'W'])
+        IndexSetND: (Z, W)
+        [('EAST', 'WH-A'), ('EAST', 'WH-B'), ('WEST', 'WH-C')]
+        """
+        if getattr(index, 'nlevels', 1) <= 1:
+            raise TypeError(
+                'Single-level Index is not supported by IndexSetND; use IndexSet1D.from_index'
+            )
+        if names is None:
+            names = None if any(x is None for x in index.names) else list(map(str, index.names))
+        return IndexSetND(index, names=names)
+
+    @staticmethod
+    def _from_validated(
+        elems: list[ElemNDU],
+        elem_set: set[ElemNDU],
+        *,
+        names: SequenceNotStr[str] | None = None,
+        tuplelen: int | None = None,
+    ) -> IndexSetND[ElemNDU]:
+        """Construct an IndexSetND directly from pre-validated data.
+
+        Parameters
+        ----------
+        elems : list
+            Validated list of unique uniform N-dim tuple elements.
+        elem_set : set
+            Set matching `elems`.
+        names : sequence of str, optional
+            Optional dimension names.
+        tuplelen : int, optional
+            Arity of tuple elements, inferred from `elems` if populated.
+
+        Returns
+        -------
+        IndexSetND
+        """
+        obj = cast('IndexSetND[ElemNDU]', object.__new__(IndexSetND))
+        obj._names = _validate_str_sequence(names, 'names') if names is not None else None
+        obj._list = elems
+        obj._set = elem_set
+        obj._index_groups = {}
+        obj._tuplelen = len(elems[0]) if tuplelen is None and elems else tuplelen
+        return obj
+
+    def copy(self) -> IndexSetND[ElemNDT]:
+        """Return a shallow copy of the IndexSetND.
+
+        Returns
+        -------
+        IndexSetND
+        """
+        return IndexSetND._from_validated(
+            self._list.copy(),
+            self._set.copy(),
+            names=self._names,
+            tuplelen=self._tuplelen,
+        )
+
+    def __copy__(self) -> IndexSetND[ElemNDT]:
+        return self.copy()
+
+    def __getstate__(self) -> tuple[list[ElemNDT], set[ElemNDT], list[str] | None, int | None]:
+        return (self._list, self._set, self._names, self._tuplelen)
+
+    def __setstate__(
+        self, state: tuple[list[ElemNDT], set[ElemNDT], list[str] | None, int | None]
+    ) -> None:
+        self._list, self._set, self._names, self._tuplelen = state
+        self._index_groups = {}
+
+    def _check_compatible_nd(self, other: IndexSetND[Any]) -> None:
+        """Raise ValueError if both IndexSetND instances are populated with different arities.
+
+        Parameters
+        ----------
+        other : IndexSetND
+
+        Raises
+        ------
+        ValueError
+            If both instances are populated and their tuple element lengths differ.
+        """
+        if (
+            self._tuplelen is not None
+            and other._tuplelen is not None
+            and self._tuplelen != other._tuplelen
+        ):
+            raise ValueError(
+                'input introduced tuple element(s) of different length (should be '
+                f'{self._tuplelen})'
+            )
+
+    def __lt__(self, other: IndexSetND[Any], /) -> bool:
+        # Rich comparison `self < other` (proper subset), if other is also of the same type.
+        if not isinstance(other, IndexSetND):
+            return NotImplemented
+        self._check_compatible_nd(other)
+        return self._set < other._set
+
+    def __le__(self, other: IndexSetBase[Any] | tuple[IndexSet1D[Any], ...], /) -> bool:
         """Rich comparison method as a subset check: self <= other.
 
         Parameters
         ----------
-        other : IndexSetND or tuple[IndexSet1D, ...]
+        other : IndexSetND or tuple of IndexSet1D
 
         Returns
         -------
@@ -1092,8 +1702,8 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         LookupError
             If the IndexSetND is empty and checked with a tuple of IndexSet1D
         ValueError
-            If checked with a tuple of IndexSet1D that is not the same length as the elements of
-            the IndexSetND
+            If checked with an IndexSetND or tuple of IndexSet1D of different arity than the
+            elements of the IndexSetND
 
         Examples
         --------
@@ -1115,28 +1725,35 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         >>> sparse_combinations <= (fewer_vals, fewer_vals)
         False
         """
-        if isinstance(other, self.__class__):
+        if isinstance(other, IndexSetND):
+            self._check_compatible_nd(other)
             return self._set <= other._set
 
-        elif isinstance(other, tuple) and all(isinstance(x, IndexSet1D) for x in other):
-            if not self:  # not populated
+        if isinstance(other, tuple) and all(isinstance(x, IndexSet1D) for x in other):
+            if self._tuplelen is None:  # not populated
                 raise LookupError(f'{self.__class__.__name__} is empty')
             if self._tuplelen != len(other):
                 raise ValueError(
                     'tuple of IndexSet1D must be of the same length as the elements of '
                     f'{self.__class__.__name__}'
                 )
-            for i, vals in enumerate(other):
-                if self.squeeze(i) <= vals:  # 1-dim subset check
-                    continue
-                else:
-                    return False
-            return True
+            return all(elem[i] in vals._set for elem in self._list for i, vals in enumerate(other))
 
-        else:
-            raise TypeError(
-                f'`<=` is only supported with {self.__class__.__name__} or a tuple of IndexSet1D'
-            )
+        return NotImplemented
+
+    def __gt__(self, other: IndexSetND[Any], /) -> bool:
+        # Rich comparison `self > other` (proper superset), if other is also of the same type.
+        if not isinstance(other, IndexSetND):
+            return NotImplemented
+        self._check_compatible_nd(other)
+        return self._set > other._set
+
+    def __ge__(self, other: IndexSetND[Any], /) -> bool:
+        # Rich comparison `self >= other` (superset), if other is also of the same type.
+        if not isinstance(other, IndexSetND):
+            return NotImplemented
+        self._check_compatible_nd(other)
+        return self._set >= other._set
 
     @staticmethod
     def _flatten(iterable: Iterable[Any]) -> Iterable[Any]:
@@ -1158,14 +1775,14 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         (0, 1, 2, 3, 4)
         """
         for val in iterable:
-            if isinstance(val, Iterable) and not isinstance(val, str):
+            if _is_non_str_iterable(val):
                 yield from IndexSetND._flatten(val)
             else:
                 yield val
 
     @staticmethod
-    def _check_alltuples(elems: list[ElemNDT]) -> None:
-        """Check if all elements of a list are tuples.
+    def _check_alltuples(elems: list[Any]) -> None:
+        """Check if all elements of a list are tuples containing 1-dim scalar values.
 
         Parameters
         ----------
@@ -1174,10 +1791,10 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Raises
         ------
         TypeError
-            If the list contains non-tuple element(s).
+            If the list contains non-tuple element(s) or tuple element(s) with non-scalar value(s)
+            (any iterable except string).
         """
-        if any(not isinstance(x, tuple) for x in elems):
-            raise TypeError('input introduced non-tuple element(s)')
+        _check_all_tuples(elems, noun='element')
 
     @staticmethod
     def _check_tuplelen(elems: list[ElemNDT]) -> int:
@@ -1195,18 +1812,17 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         ------
         ValueError
             If the list contains tuple elements of different lengths.
+        ValueError
+            If the tuple elements have length less than 2.
         """
-        len_elems = map(len, elems)
-        if len(set(len_elems)) > 1:
-            raise ValueError('all tuple elements must be of same length')
-        return len(elems[0])
+        return _check_tuple_len(elems, noun='element', cls_1d='IndexSet1D')
 
     @override
     def _validate_elements(self, elems: list[ElemNDT]) -> bool:
         """Validate all elements of a list.
 
         Validation includes the following checks:
-        * If the list contains non-tuple element(s).
+        * If the list contains non-tuple element(s) or tuple element(s) with non-scalar value(s).
         * If all tuple elements are of the same length.
 
         Parameters
@@ -1220,21 +1836,20 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Raises
         ------
         TypeError
-            If the list contains non-tuple element(s).
+            If the list contains non-tuple element(s) or tuple element(s) with non-scalar value(s)
+            (any iterable except string).
         ValueError
             If the list contains tuple elements of different lengths.
+        ValueError
+            If the tuple elements have length less than 2.
         """
         self._check_alltuples(elems)
-
-        if hasattr(self, '_tuplelen'):
-            if self._tuplelen != self._check_tuplelen(elems):
-                raise ValueError(
-                    'input introduced tuple element(s) of different length (should be '
-                    f'{self._tuplelen})'
-                )
-        else:
-            self._tuplelen = self._check_tuplelen(elems)
-
+        tuplelen = self._check_tuplelen(elems)
+        if self._tuplelen is not None and self._tuplelen != tuplelen:
+            raise ValueError(
+                'input introduced tuple element(s) of different length (should be '
+                f'{self._tuplelen})'
+            )
         return True
 
     @override
@@ -1260,14 +1875,36 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         elements are updated. Given that adding new elements will modify the IndexSet, we'll reset
         the following private attributes:
         (1) _index_groups : Clear this dict and reconstruct when the user calls `subset` or
-            `squeeze`rather than defining a complicated logic to update it.
+            `squeeze` rather than defining a complicated logic to update it.
         """
         unique = super()._ensure_no_duplicates(elems)
 
         if self._index_groups:  # is pouplated
             self._index_groups.clear()
+        self._tuplelen = len(elems[0])
 
         return unique
+
+    @override
+    def _add_unique_element(self, elem: ElemNDT) -> None:
+        """Add a validated unique `elem` to ``_set`` and clear index groups.
+
+        Parameters
+        ----------
+        elem : tuple
+            Element to add.
+        """
+        super()._add_unique_element(elem)
+        if self._index_groups:
+            self._index_groups.clear()
+        self._tuplelen = len(elem)
+
+    def _reset_cache_and_tuplelen(self) -> None:
+        """Clear `_index_groups` cache and sync `_tuplelen`."""
+        if self._index_groups:  # is populated
+            self._index_groups.clear()
+
+        self._tuplelen = len(self._list[0]) if self._list else None
 
     @override
     def _remove_elements(self, elems: list[ElemNDT]) -> None:
@@ -1287,12 +1924,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
             redefine when the user adds new elements.
         """
         super()._remove_elements(elems)
-
-        if self._index_groups:  # is pouplated
-            self._index_groups.clear()
-
-        if not self._list:  # is empty
-            del self._tuplelen
+        self._reset_cache_and_tuplelen()
 
     @override
     def clear(self) -> None:
@@ -1307,16 +1939,47 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         #     redefine when the user adds new elements.
 
         super().clear()
+        self._reset_cache_and_tuplelen()
 
-        if self._index_groups:  # is pouplated
+    @override
+    def sort(
+        self,
+        *,
+        key: Callable[[ElemNDT], SupportsRichComparison] | None = None,
+        reverse: bool = False,
+    ) -> None:
+        """Sort the IndexSet in ascending order, in-place.
+
+        Parameters
+        ----------
+        key : function, optional
+            Function to be applied to each element to get comparison keys for sorting order, by
+            default ``None``.
+        reverse : bool, default ``False``
+            Whether to sort in descending order.
+
+        Raises
+        ------
+        TypeError
+            When the IndexSet has non-comparable elements i.e., heterogeneous data types like `int`
+            and `str` within the same IndexSet.
+        """
+        super()._sort_impl(key=key, reverse=reverse)
+        if self._index_groups:  # is populated
             self._index_groups.clear()
 
-        try:
-            del self._tuplelen
-        except AttributeError:
-            pass
+    @override
+    def reverse(self) -> None:
+        """Reverse the order of elements of the IndexSet, in-place."""
+        super().reverse()
+        if self._index_groups:  # is populated
+            self._index_groups.clear()
 
-    def intersection(self, *others: Iterable[Any]) -> IndexSetND[ElemNDT]:
+    def __add__(self, other: Iterable[Any], /) -> IndexSetND[Any]:
+        # Concatenate `self` with `other` and return a new instance.
+        return IndexSetND(self._concat_list(other), names=self.names)
+
+    def intersection(self, *others: Iterable[object]) -> IndexSetND[ElemNDT]:
         """Return a new IndexSetND with elements common to the IndexSetND and all others.
 
         The new IndexSetND will have the same `names` attribute as the original.
@@ -1328,10 +1991,19 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Returns
         -------
         IndexSetND
-        """
-        return IndexSetND(self._set.intersection(*others), names=self.names)
 
-    def union(self, *others: Iterable[ElemNDU]) -> IndexSetND[ElemNDT | ElemNDU]:
+        Raises
+        ------
+        ValueError
+            If `self` and any `IndexSetND` in `others` are both populated with different arities.
+        """
+        for other in others:
+            if _is_indexset_nd(other):
+                self._check_compatible_nd(other)
+        elems = self._intersection_list(*others)
+        return IndexSetND._from_validated(elems, set(elems), names=self._names)
+
+    def union(self, *others: Iterable[Any]) -> IndexSetND[Any]:
         """Return a new IndexSetND with elements from the IndexSetND and all others.
 
         The new IndexSetND will have the same `names` attribute as the original.
@@ -1343,10 +2015,19 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Returns
         -------
         IndexSetND
-        """
-        return IndexSetND(self._set.union(*others), names=self.names)
 
-    def difference(self, *others: Iterable[ElemNDT]) -> IndexSetND[ElemNDT]:
+        Raises
+        ------
+        TypeError
+            If any input in `others` is not iterable or introduces non-tuple element(s) or tuple
+            element(s) containing non-scalar value(s) (any iterable except string).
+        ValueError
+            If any input in `others` introduces tuple elements of different length or length less
+            than 2.
+        """
+        return IndexSetND(self._union_list(*others), names=self.names)
+
+    def difference(self, *others: Iterable[object]) -> IndexSetND[ElemNDT]:
         """Return a new IndexSetND with elements in the IndexSetND that are not in the others.
 
         The new IndexSetND will have the same `names` attribute as the original.
@@ -1358,10 +2039,19 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Returns
         -------
         IndexSetND
-        """
-        return IndexSetND(self._set.difference(*others), names=self.names)
 
-    def symmetric_difference(self, other: Iterable[ElemNDT]) -> IndexSetND[ElemNDT]:
+        Raises
+        ------
+        ValueError
+            If `self` and any `IndexSetND` in `others` are both populated with different arities.
+        """
+        for other in others:
+            if _is_indexset_nd(other):
+                self._check_compatible_nd(other)
+        elems = self._difference_list(*others)
+        return IndexSetND._from_validated(elems, set(elems), names=self._names)
+
+    def symmetric_difference(self, other: Iterable[Any]) -> IndexSetND[Any]:
         """Return a new IndexSetND with elements in either the IndexSetND or other but not both.
 
         The new IndexSetND will have the same `names` attribute as the original.
@@ -1373,102 +2063,102 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         Returns
         -------
         IndexSetND
-        """
-        return IndexSetND(self._set.symmetric_difference(other), names=self.names)
 
-    def __and__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+        Raises
+        ------
+        TypeError
+            If `other` is not iterable or introduces non-tuple element(s) or tuple element(s)
+            containing non-scalar value(s) (any iterable except string).
+        ValueError
+            If `other` introduces tuple elements of different length or length less than 2.
+        """
+        return IndexSetND(self._symmetric_difference_list(other), names=self.names)
+
+    def __and__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # Set operation `self & other` (intersection), if other is also of the same type.
         # Returns a new instance with the same `names` attribute.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('&')
+            return NotImplemented
+        self._check_compatible_nd(other)
+        elems = [x for x in self._list if x in other._set]
+        return IndexSetND._from_validated(elems, self._set & other._set, names=self._names)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
-        return IndexSetND(self._set & other._set, names=self.names)
-
-    def __iand__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+    def __iand__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # In-place set operation `self &= other` (intersection), if other is also of the same type.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('&=')
+            return NotImplemented
+        self._check_compatible_nd(other)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
+        self._list = [x for x in self._list if x in other._set]
         self._set &= other._set
-        self._list = list(self._set)
+        self._reset_cache_and_tuplelen()
 
         return self
 
-    def __or__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+    def __or__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # Set operation `self | other` (union), if other is also of the same type.
         # Returns a new instance with the same `names` attribute.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('|')
+            return NotImplemented
+        self._check_compatible_nd(other)
+        elems = self._list + [x for x in other._list if x not in self._set]
+        return IndexSetND._from_validated(elems, self._set | other._set, names=self._names)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
-        return IndexSetND(self._set | other._set, names=self.names)
-
-    def __ior__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+    def __ior__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:  # type: ignore[misc]
         # In-place set operation `self |= other` (union), if other is also of the same type.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('|=')
+            return NotImplemented
+        self._check_compatible_nd(other)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
+        self._list.extend(x for x in other._list if x not in self._set)
         self._set |= other._set
-        self._list = list(self._set)
+        self._reset_cache_and_tuplelen()
 
         return self
 
-    def __sub__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+    def __sub__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # Set operation `self - other` (difference), if other is also of the same type.
         # Returns a new instance with the same `names` attribute.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('-')
+            return NotImplemented
+        self._check_compatible_nd(other)
+        elems = [x for x in self._list if x not in other._set]
+        return IndexSetND._from_validated(elems, self._set - other._set, names=self._names)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
-        return IndexSetND(self._set - other._set, names=self.names)
-
-    def __isub__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+    def __isub__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # In-place set operation `self -= other` (difference), if other is also of the same type.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('-=')
+            return NotImplemented
+        self._check_compatible_nd(other)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
+        self._list = [x for x in self._list if x not in other._set]
         self._set -= other._set
-        self._list = list(self._set)
+        self._reset_cache_and_tuplelen()
 
         return self
 
-    def __xor__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+    def __xor__(self, other: IndexSetND[Any]) -> IndexSetND[Any]:
         # Set operation `self ^ other` (symmetric difference), if other is also of the same type.
         # Returns a new instance with the same `names` attribute.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('^')
+            return NotImplemented
+        self._check_compatible_nd(other)
+        elems = [x for x in self._list if x not in other._set] + [
+            x for x in other._list if x not in self._set
+        ]
+        return IndexSetND._from_validated(elems, self._set ^ other._set, names=self._names)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
-        return IndexSetND(self._set ^ other._set, names=self.names)
-
-    def __ixor__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:
+    def __ixor__(self, other: IndexSetND[ElemNDT]) -> IndexSetND[ElemNDT]:  # type: ignore[misc]
         # In-place set operation `self ^= other` (sym diff), if other is also of the same type.
         if not isinstance(other, IndexSetND):
-            self._raise_op_not_supported_err('^=')
+            return NotImplemented
+        self._check_compatible_nd(other)
 
-        if other:  # is pouplated
-            self._validate_elements(other._list)
-
+        self._list = [x for x in self._list if x not in other._set] + [
+            x for x in other._list if x not in self._set
+        ]
         self._set ^= other._set
-        self._list = list(self._set)
+        self._reset_cache_and_tuplelen()
 
         return self
 
@@ -1485,7 +2175,7 @@ class IndexSetND(IndexSetBase[ElemNDT]):
 
         Returns
         -------
-        defaultdict[tuple, list[tuple]]
+        defaultdict of tuple to list of tuple
             * Keys: Unique combinations of N-dim tuple element values at given dimension indices.
             * Values: Tuple elements corresponding to the keys, if any (or an empty list otherwise).
 
@@ -1503,23 +2193,14 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         >>> triple._groupby(1, 2)
         defaultdict(<class 'list'>, {(0, 0): [('A', 0, 0)], (1, 2): [('A', 1, 2), ('B', 1, 2)]})
         """
-        # If index group is cached
         if indices in self._index_groups:
             return self._index_groups[indices]
 
-        # Create new grouping otherwise, and cache for future use
-        group: IndexGroup[ElemNDT] = defaultdict(list)
-        if len(indices) == 1:
-            for elem in self._list:
-                group[(itemgetter(*indices)(elem),)].append(elem)
-        else:
-            for elem in self._list:
-                group[itemgetter(*indices)(elem)].append(elem)
+        group = _build_key_groups(self._list, indices)
         self._index_groups[indices] = group
-
         return group
 
-    def subset(self, *pattern: Any) -> list[ElemNDT]:
+    def subset(self, *pattern: Hashable) -> list[ElemNDT]:
         """Get a subset of the IndexSet with a wildcard pattern.
 
         Parameters
@@ -1558,50 +2239,53 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         >>> triple.subset(0, '*', 'B')
         [(0, 8, 'B'), (0, 9, 'B')]
         """
-        if not self._list:  # is empty
+        return self._subset(*pattern)
+
+    def _subset(self, *pattern: Any) -> list[ElemNDT]:
+        """Validate pattern and return matching subset via index groups cache.
+
+        Parameters
+        ----------
+        *pattern : Any
+            Wildcard pattern with one entry per tuple dimension.
+
+        Returns
+        -------
+        list
+            Matching tuple elements in insertion order.
+
+        Raises
+        ------
+        LookupError
+            If the IndexSet is empty.
+        TypeError
+            If the pattern includes non-scalar(s).
+        ValueError
+            If the pattern is not the same as the length of N-dim tuple elements.
+        ValueError
+            If the pattern has no wildcard or all wildcards.
+        """
+        if self._tuplelen is None:  # is empty
             raise LookupError(f'{self.__class__.__name__} is empty')
 
-        if any((isinstance(v, Iterable) and not isinstance(v, str)) for v in pattern):
-            raise TypeError('pattern values must be scalars (no iterables except string)')
-
-        if len(pattern) != self._tuplelen:
-            raise ValueError('pattern length must be the same as that of N-dim tuple elements')
-
-        indices = tuple(i for i, v in enumerate(pattern) if v != '*')  # Wildcard filtering
-        if len(indices) == 0:
-            raise ValueError('pattern cannot have all wildcards')
-        if len(indices) == self._tuplelen:
-            raise ValueError('pattern cannot have no wildcards')
-
-        given = tuple(v for v in pattern if v != '*')  # Wildcard filtering
+        indices, given = _parse_wildcard_pattern(pattern, self._tuplelen, noun='element')
 
         # Use get instead of __getitem__ because we don't want to update the defaultdict[list] (with
-        # an empty list) for keys that are not preset prior to returning the empty list. Can
-        # directly return an empty list with get instead.
-        return self._groupby(*indices).get(given, list())
-
-    @overload
-    def squeeze(  # numpydoc ignore=GL08
-        self, *indices: Unpack[tuple[int]], names: Sequence[str] | None = ...
-    ) -> IndexSet1D[Any]: ...
-
-    @overload
-    def squeeze(  # numpydoc ignore=GL08
-        self,
-        *indices: Unpack[tuple[int, int, Unpack[tuple[int, ...]]]],
-        names: Sequence[str] | None = ...,
-    ) -> IndexSetND[tuple[Any, ...]]: ...
+        # an empty list) for keys that are not preset prior to returning the empty list. Return a
+        # shallow copy so mutating the result cannot corrupt the cached `_index_groups` list.
+        matched = self._groupby(*indices).get(given)
+        return matched.copy() if matched is not None else []
 
     def squeeze(
-        self, *indices: int, names: Sequence[str] | None = None
-    ) -> IndexSet1D[Any] | IndexSetND[tuple[Any, ...]]:
+        self, *indices: int, names: SequenceNotStr[str] | None = None
+    ) -> IndexSet1D[Hashable] | IndexSetND[tuple[Hashable, ...]]:
         """Squeeze the IndexSet for given dimension indices to get a new IndexSet.
 
         Parameters
         ----------
         *indices : int
             Dimension indices i.e., position indices of N-dim to squeeze.
-        names : sequence[str], optional
+        names : sequence of str, optional
             Names to refer to each dimension of the squeezed elements.
 
         Returns
@@ -1612,10 +2296,13 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         ------
         LookupError
             If the IndexSet is empty.
+        TypeError
+            If any dimension index is not an integer.
         ValueError
             If no dimension index is given or all dimension indices are given.
         ValueError
-            If any dimension index is invalid (exceeds the length of N-dim tuple element).
+            If any dimension index is invalid (exceeds the length of N-dim tuple element) or
+            repeated.
         ValueError
             If the `names` sequence has multiple elements when squeezing for one dimension index.
 
@@ -1635,11 +2322,60 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         IndexSetND: (one, two)
         [(0, 0), (1, 2)]
         """
-        # Error checks only if method called externally
-        if not self._list:  # is empty
+        return self._squeeze(*indices, names=names)
+
+    def _squeeze_1d(self, index: int, *, name: str | None = None) -> IndexSet1D[Hashable]:
+        """Extract one dimension into an IndexSet1D without re-validating ``index``.
+
+        Parameters
+        ----------
+        index : int
+            Position of the tuple dimension to extract.
+        name : str, optional
+            Name for the resulting IndexSet1D.
+
+        Returns
+        -------
+        IndexSet1D
+            IndexSet of the extracted dimension.
+        """
+        return IndexSet1D((key[0] for key in self._groupby(index)), name=name)
+
+    def _squeeze(
+        self, *indices: int, names: SequenceNotStr[str] | None = None
+    ) -> IndexSet1D[Hashable] | IndexSetND[tuple[Hashable, ...]]:
+        """Validate indices and return squeezed IndexSet via index groups cache.
+
+        Parameters
+        ----------
+        *indices : int
+            Positions of tuple dimensions to retain.
+        names : sequence of str, optional
+            Optional name(s) for the resulting IndexSet.
+
+        Returns
+        -------
+        IndexSet1D or IndexSetND
+            Reduced IndexSet spanning the requested dimensions.
+
+        Raises
+        ------
+        LookupError
+            If the IndexSet is empty.
+        TypeError
+            If any dimension index is not an integer.
+        ValueError
+            If no dimension index is given or all dimension indices are given.
+        ValueError
+            If any dimension index is invalid (exceeds the length of N-dim tuple element) or
+            repeated.
+        ValueError
+            If the `names` sequence has multiple elements when squeezing for one dimension index.
+        """
+        if self._tuplelen is None:  # is empty
             raise LookupError(f'{self.__class__.__name__} is empty')
 
-        if not all(isinstance(idx, int) for idx in indices):
+        if not all(isinstance(idx, int) and not isinstance(idx, bool) for idx in indices):
             raise TypeError('dimension indices should be integers')
         if len(indices) == 0:
             raise ValueError('dimension indices are required')
@@ -1649,17 +2385,17 @@ class IndexSetND(IndexSetBase[ElemNDT]):
                 f'dimension indices {invalid} are invalid.. {self.__class__.__name__} has elements '
                 f'of length {self._tuplelen}'
             )
+        if len(set(indices)) < len(indices):
+            raise ValueError('dimension indices cannot contain duplicates')
         if len(indices) == self._tuplelen:
             raise ValueError(
                 '`squeeze` does not work with all dimension indices; use the '
                 f'{self.__class__.__name__} directly'
             )
 
-        grouped = self._groupby(*indices)
-
         # if multiple indices, encapsulate in IndexSetND
         if len(indices) > 1:
-            return IndexSetND(grouped, names=names)
+            return IndexSetND(self._groupby(*indices), names=names)
 
         # if only one index, encapsulate in IndexSet1D
         if names:
@@ -1671,9 +2407,4 @@ class IndexSetND(IndexSetBase[ElemNDT]):
         else:
             name = None
 
-        return IndexSet1D((key[0] for key in grouped), name=name)
-
-
-# Register as virtual subclass of collections.abc.MutableSequence
-MutableSequence.register(IndexSet1D)
-MutableSequence.register(IndexSetND)
+        return self._squeeze_1d(indices[0], name=name)

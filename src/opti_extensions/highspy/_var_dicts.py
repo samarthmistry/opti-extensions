@@ -6,47 +6,66 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, cast
+from collections.abc import Hashable, Mapping
+from typing import Any, Literal, NoReturn, final
 
-from highspy import Highs as HighsModel
+import highspy.highs as _highs
+from highspy import Highs as HighsModel  # pyright: ignore[reportAttributeAccessIssue]
 from highspy import HighsVarType
 from highspy.highs import highs_linear_expression, highs_var
+from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin
-from .._index_sets import Elem1DT, ElemNDT, ElemT, IndexSet1D, IndexSetBase, IndexSetND
-from .._param_dicts import ParamDict1D, ParamDictND, ParamT
-from .._var_dict_base import VarDictBase, _validate_for_dot_1d, _validate_for_dot_Nd
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
+from .._param_dicts import ParamDict1D, ParamDictND
+from .._typing import (
+    Elem1DT,
+    ElemNDT,
+    ElemT,
+    ParamT,
+    Ts,
+)
+from .._var_dict_base import (
+    VarDictBase,
+    VarDictNDMixin,
+    _iter_dot_pairs,
+    _validate_for_dot_1d,
+    _validate_for_dot_Nd,
+)
 
-if TYPE_CHECKING:
-    from .._misc_types import MinimalRepresentationPrinter
 
-VarT = TypeVar('VarT', bound=highs_var)
-
-
-class VarDictCore(VarDictBase[ElemT, VarT]):
-    """Base class for custom subclasses of `dict` to define highspy model variables.
+class VarDictCore(VarDictBase[ElemT, _highs.highs_var]):
+    """Base class for custom mappings to define highspy model variables.
 
     Provides runtime type checks to ensure variables are `highspy.highs_var` objects.
 
     Parameters
     ----------
-    highs_var_dict : dict
-        Dictionary of variable objects associated with the highspy model.
+    highs_var_dict : dict or VarDict
+        Mapping of variable objects associated with the highspy model.
     indexset : IndexSetBase
-        Keys of dictionary encapsulated in an IndexSet.
+        Keys of mapping encapsulated in an IndexSet.
     model : highspy.Highs
         The highspy model associated with the variable objects.
     type : highspy.HighsVarType
         Variable type for new variable (`HighsVarType.kContinuous`, `HighsVarType.kInteger`,
-        `HighsVarType.kSemiContinuous`, or  `HighsVarType.kSemiInteger`).
+        `HighsVarType.kSemiContinuous`, or `HighsVarType.kSemiInteger`).
+
+    Raises
+    ------
+    TypeError
+        If `highs_var_dict` is not a dict or VarDict, or if any value is not a `highspy.highs_var`
+        object.
+    ValueError
+        If `highs_var_dict` is empty, or if the elements of `indexset` and the keys of
+        `highs_var_dict` are not the same.
     """
 
     __slots__ = ('_Highs', '_type')
 
     def __init__(
         self,
-        highs_var_dict: dict[ElemT, VarT],
+        highs_var_dict: Mapping[ElemT, highs_var],
         /,
         *,
         indexset: IndexSetBase[ElemT],
@@ -76,20 +95,27 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
 
         Returns
         -------
-        HighsVarType
+        highspy.HighsVarType
         """
         return self._type
 
     @staticmethod
-    def _validate_highs_var_dict(highs_var_dict: dict[ElemT, VarT]) -> None:
-        """Validate that the input is a populated dict of highspy variables.
+    def _validate_highs_var_dict(highs_var_dict: Mapping[ElemT, highs_var]) -> None:
+        """Validate that the input is a populated dict or VarDict of highspy variables.
 
         Parameters
         ----------
-        highs_var_dict : dict
-            Input dictionary for VarDict.
+        highs_var_dict : dict or VarDict
+            Input mapping for VarDict.
+
+        Raises
+        ------
+        TypeError
+            If the input is not a dict or VarDict, or its values are not highspy.highs_var objects.
+        ValueError
+            If the input is empty.
         """
-        if not isinstance(highs_var_dict, dict):
+        if not isinstance(highs_var_dict, (dict, VarDictBase)):
             raise TypeError('input should be a dict')
         if not highs_var_dict:
             raise ValueError('dict should be populated')
@@ -97,56 +123,24 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
             raise TypeError('dict values should be highspy.highs_var objects')
 
 
-class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
-    """Custom subclasses of `dict` to define highspy model variables with 1-dim scalar keys.
+@final
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, _highs.highs_var]):
+    """Custom mappings to define highspy model variables with 1-dim scalar keys.
 
-    Parameters
-    ----------
-    highs_var_dict : dict
-        Dictionary of variable objects from highspy.
-    indexset : IndexSet1D
-        Keys of dictionary encapsulated in IndexSet1D.
-    model : highspy.Highs
-        The highspy model associated with the variable objects.
-    type : highspy.HighsVarType
-        Variable type for new variable (`HighsVarType.kContinuous`, `HighsVarType.kInteger`,
-        `HighsVarType.kSemiContinuous`, or  `HighsVarType.kSemiInteger`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDict1D`` is built through
+    :func:`opti_extensions.highspy.addVariables`.
     """
-
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSet1D
-    #     Index-set of keys.
 
     __slots__ = ('_key_name', '_value_name')
 
-    def __init__(
-        self,
-        highs_var_dict: dict[Elem1DT, VarT],
-        indexset: IndexSet1D[Elem1DT],
-        /,
-        *,
-        model: HighsModel,
-        type: HighsVarType,
-        value_name: str | None = None,
-    ) -> None:
-        self.key_name = indexset.name
-        self.value_name = value_name
-
-        super().__init__(highs_var_dict, indexset=indexset, model=model, type=type)
-
-    def __new__(
-        cls,
-        highs_var_dict: dict[Elem1DT, VarT],
-        indexset: IndexSet1D[Elem1DT],
-        /,
-        *,
-        model: HighsModel,
-        type: HighsVarType,
-        value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    @deprecated(
+        'This class is not meant to be instantiated; VarDict1D is built through the '
+        'opti_extensions.highspy.addVariables function',
+        category=None,
+    )
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDict1D[Elem1DT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDict1D is built through the '
             'opti_extensions.highspy.addVariables function'
@@ -155,32 +149,24 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
     @classmethod
     def _create(
         cls,
-        highs_var_dict: dict[Elem1DT, VarT],
+        highs_var_dict: Mapping[Elem1DT, highs_var],
         indexset: IndexSet1D[Elem1DT],
         /,
         *,
         model: HighsModel,
         type: HighsVarType,
         value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    ) -> VarDict1D[Elem1DT]:
         # Private method to construct VarDict1D
-        instance = super().__new__(cls)
-        cls.__init__(
-            instance, highs_var_dict, indexset, model=model, type=type, value_name=value_name
+        instance = object.__new__(cls)
+        instance.key_name = indexset.name
+        instance.value_name = value_name
+        VarDictCore[Elem1DT].__init__(
+            instance, highs_var_dict, indexset=indexset, model=model, type=type
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self, key: Elem1DT) -> VarT | Literal[0]:
+    def lookup(self, key: Elem1DT) -> highs_var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -217,7 +203,7 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         >>> node_select.lookup('Z')
         0
         """
-        return super().get(key, 0)
+        return super().lookup(key)
 
     def sum(self) -> highs_linear_expression:
         """Sum all variables in an expression.
@@ -251,7 +237,8 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         """
         return self.Highs.qsum(self.values())
 
-    def sum_squares(self) -> NoReturn:
+    @deprecated('`sum_squares` is not implemented for highspy.', category=None)
+    def sum_squares(self, *args: Any, **kwargs: Any) -> NoReturn:  # numpydoc ignore=PR01
         """Sum squares of variables in an expression.
 
         Raises
@@ -264,14 +251,14 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
             'quadratic expressions'
         )
 
-    def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> highs_linear_expression:
+    def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> highs_linear_expression:
         """Sum the products of variables with corresponding coef from ParamDict1D, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDict1D.
+        Skips keys not found in the ParamDict1D (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          highspy.Highs.qsum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          highspy.Highs.qsum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -285,7 +272,7 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDict1D.
+            If the paramdict is not an instance of ParamDict1D.
 
         Notes
         -----
@@ -320,72 +307,46 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         Compute dot product (three alternative ways):
 
         >>> node_select.dot(fixed_cost)
-        100.0_v0  200.0_v1  0.0_v2
+        100.0_v0  200.0_v1
 
         >>> fixed_cost @ node_select
-        100.0_v0  200.0_v1  0.0_v2
+        100.0_v0  200.0_v1
 
         >>> node_select @ fixed_cost
-        100.0_v0  200.0_v1  0.0_v2
+        100.0_v0  200.0_v1
         """
         _validate_for_dot_1d(paramdict)
-        return self.Highs.qsum(paramdict.get(k, 0) * v for k, v in self.items())
+        return self.Highs.qsum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
 
-class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
-    """Custom subclasses of `dict` to define highspy model variables with N-dim tuple keys.
+@final
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, _highs.highs_var]):
+    """Custom mappings to define highspy model variables with N-dim tuple keys.
 
-    Parameters
-    ----------
-    highs_var_dict : dict
-        Dictionary of variable objects from highspy.
-    indexset : IndexSetND
-        Keys of dictionary encapsulated in IndexSetND.
-    model : highspy.Highs
-        The highspy model associated with the variable objects.
-    type : highspy.HighsVarType
-        Variable type for new variable (`HighsVarType.kContinuous`, `HighsVarType.kInteger`,
-        `HighsVarType.kSemiContinuous`, or  `HighsVarType.kSemiInteger`).
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDictND`` is built through
+    :func:`opti_extensions.highspy.addVariables`.
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSetND
-    #     Index-set of keys.
+    __slots__ = ('_key_names', '_value_name', '_tuplelen', '_index_groups', '_value_groups')
 
-    __slots__ = ('_key_names', '_value_name')
-
-    def __init__(
-        self,
-        highs_var_dict: dict[ElemNDT, VarT],
-        indexset: IndexSetND[ElemNDT],
-        /,
-        *,
-        model: HighsModel,
-        type: HighsVarType,
-        value_name: str | None = None,
-    ) -> None:
-        self.key_names = indexset.names
-        self.value_name = value_name
-
-        super().__init__(highs_var_dict, indexset=indexset, model=model, type=type)
-
-    def __new__(
-        cls,
-        highs_var_dict: dict[ElemNDT, VarT],
-        indexset: IndexSetND[ElemNDT],
-        /,
-        *,
-        model: HighsModel,
-        type: HighsVarType,
-        value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    @deprecated(
+        'This class is not meant to be instantiated; VarDictND is built through the '
+        'opti_extensions.highspy.addVariables function',
+        category=None,
+    )
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDictND[ElemNDT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDictND is built through the '
             'opti_extensions.highspy.addVariables function'
@@ -394,32 +355,27 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
     @classmethod
     def _create(
         cls,
-        highs_var_dict: dict[ElemNDT, VarT],
+        highs_var_dict: Mapping[ElemNDT, highs_var],
         indexset: IndexSetND[ElemNDT],
         /,
         *,
         model: HighsModel,
         type: HighsVarType,
         value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    ) -> VarDictND[ElemNDT]:
         # Private method to construct VarDictND
-        instance = super().__new__(cls)
-        cls.__init__(
-            instance, highs_var_dict, indexset, model=model, type=type, value_name=value_name
+        instance = object.__new__(cls)
+        instance.key_names = indexset.names
+        instance.value_name = value_name
+        instance._tuplelen = indexset._tuplelen
+        instance._index_groups = {}
+        instance._value_groups = {}
+        VarDictCore[ElemNDT].__init__(
+            instance, highs_var_dict, indexset=indexset, model=model, type=type
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self, *key: Any) -> VarT | Literal[0]:
+    def lookup(self: VarDictND[tuple[Unpack[Ts]]], *key: Unpack[Ts]) -> highs_var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -429,6 +385,13 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         Returns
         -------
         highspy.highs_var or ``0``
+
+        Raises
+        ------
+        TypeError
+            If the key includes non-scalar(s).
+        ValueError
+            If the key length is not the same as that of N-dim tuple keys.
 
         Examples
         --------
@@ -456,13 +419,9 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         >>> arc_flow.lookup('X', 'Y')
         0
         """
-        if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
-            raise TypeError('lookup key must be scalars (no iterables except string)')
-        if len(key) != self._indexset._tuplelen:
-            raise ValueError('lookup key length must be the same as that of N-dim tuple keys')
-        return super().get(cast('ElemNDT', key), 0)
+        return VarDictNDMixin[tuple[Unpack[Ts]], _highs.highs_var].lookup(self, *key)
 
-    def sum(self, *pattern: Any) -> highs_linear_expression:
+    def sum(self, *pattern: Hashable) -> highs_linear_expression:
         """Sum all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -519,12 +478,15 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         <BLANKLINE>
         """
         if pattern:
-            return self.Highs.qsum(self.subset_values(*pattern))
+            return self.Highs.qsum(self._get_matched_values(*pattern))
 
         res: highs_linear_expression = self.Highs.qsum(self.values())
         return res
 
-    def sum_squares(self, *pattern: Any) -> NoReturn:
+    @deprecated('`sum_squares` is not implemented for highspy.', category=None)
+    def sum_squares(  # numpydoc ignore=PR01,PR02
+        self, *args: Any, **kwargs: Any
+    ) -> NoReturn:
         """Sum squares of variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -544,14 +506,14 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
             'quadratic expressions'
         )
 
-    def dot(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> highs_linear_expression:
+    def dot(self, paramdict: ParamDictND[Any, ParamT]) -> highs_linear_expression:
         """Sum the products of variables with corresponding coef from ParamDictND, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDictND.
+        Skips keys not found in the ParamDictND (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          highspy.Highs.qsum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          highspy.Highs.qsum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -566,7 +528,7 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDictND.
+            If the paramdict is not an instance of ParamDictND.
         ValueError
             If the paramdict does not have tuple keys of same length as VarDictND.
 
@@ -603,17 +565,23 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         Compute dot product (three alternative ways):
 
         >>> arc_flow.dot(cost)
-        10.0_v0  20.0_v1  0.0_v2
+        10.0_v0  20.0_v1
 
         >>> cost @ arc_flow
-        10.0_v0  20.0_v1  0.0_v2
+        10.0_v0  20.0_v1
 
         >>> arc_flow @ cost
-        10.0_v0  20.0_v1  0.0_v2
+        10.0_v0  20.0_v1
         """
-        _validate_for_dot_Nd(self._indexset, paramdict)
-        return self.Highs.qsum(paramdict.get(k, 0) * v for k, v in self.items())
+        _validate_for_dot_Nd(self._tuplelen, paramdict)
+        return self.Highs.qsum(c * v for c, v in _iter_dot_pairs(self._data, paramdict._data))
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDictND[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDictND[Any, ParamT]) -> highs_linear_expression:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)

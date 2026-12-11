@@ -29,10 +29,12 @@ def test_paramdict_clear_output_pass(request, _input, _expected):
     '_input',
     ['paramdict1d_emp', 'paramdict1d_pop3', 'paramdictNd_emp', 'paramdictNd_pop3'],
 )
-def test_paramdict_copy_attrerr(request, _input):
+def test_paramdict_copy_pass(request, _input):
     input = request.getfixturevalue(_input)
-    with pytest.raises(AttributeError):
-        input.copy()
+    copied = input.copy()
+    assert type(copied) is type(input)
+    assert copied == input
+    assert copied is not input
 
 
 @pytest.mark.parametrize(
@@ -168,7 +170,7 @@ def test_paramdict_setdefault_pass(request, input, key, default, expected):
 
 
 @pytest.mark.parametrize('_input', [('paramdict1d_pop3'), ('paramdictNd_pop3')])
-@pytest.mark.parametrize('default', ['1', int, [1, 2, 3], (1, 'A'), {1, 2}])
+@pytest.mark.parametrize('default', ['1', True, False, int, [1, 2, 3], (1, 'A'), {1, 2}])
 def test_paramdict_setdefault_value_typerr(request, _input, default):
     input = request.getfixturevalue(_input)
     with pytest.raises(TypeError):
@@ -186,6 +188,8 @@ def test_paramdict_setdefault_value_typerr(request, _input, default):
         ('paramdictNd_pop3', int),
         ('paramdictNd_pop3', ['Y', 'Z']),
         ('paramdictNd_pop3', {'Y', 'Z'}),
+        ('paramdictNd_pop3', ((0, 1), 'Z')),
+        ('paramdictNd_pop3', ([0, 1], 'Z')),
     ],
 )
 def test_paramdict_setdefault_key_typerr(request, _input, key):
@@ -196,7 +200,12 @@ def test_paramdict_setdefault_key_typerr(request, _input, key):
 
 @pytest.mark.parametrize(
     '_input, key',
-    [('paramdictNd_pop3', ('X', 'Y', 'Z')), ('paramdictNd_pop3', ('X',))],
+    [
+        ('paramdictNd_pop3', ('X', 'Y', 'Z')),
+        ('paramdictNd_pop3', ('X',)),
+        ('paramdictNd_emp', ('X',)),
+        ('paramdictNd_emp', ()),
+    ],
 )
 def test_paramdictNd_setdefault_keydifflen_valerr(request, _input, key):
     input = request.getfixturevalue(_input)
@@ -204,15 +213,81 @@ def test_paramdictNd_setdefault_keydifflen_valerr(request, _input, key):
         input.setdefault(key, 1)
 
 
-@pytest.mark.parametrize(
-    '_input',
-    ['paramdict1d_emp', 'paramdict1d_pop3', 'paramdictNd_emp', 'paramdictNd_pop3'],
-)
-@pytest.mark.parametrize('other', [{}, {'Y': 8, 'Z': 9}, [('Y', 8), ('Z', 9)]])
-def test_paramdict_update_attrerr(request, _input, other):
-    input = request.getfixturevalue(_input)
-    with pytest.raises(AttributeError):
-        input.update(other)
+def test_paramdict_update_pass():
+    class CustomKeysMapping:
+        def keys(self):
+            return ['E', 'F']
+
+        def __getitem__(self, key):
+            return {'E': 5, 'F': 6}[key]
+
+    p1 = ParamDict1D({'A': 1}, key_name='K', value_name='V')
+    p1.update({'B': 2})
+    assert p1 == {'A': 1, 'B': 2}
+    p1.update([('C', 3)], D=4)
+    assert p1 == {'A': 1, 'B': 2, 'C': 3, 'D': 4}
+    p1.update(CustomKeysMapping())
+    assert p1 == {'A': 1, 'B': 2, 'C': 3, 'D': 4, 'E': 5, 'F': 6}
+    p1.update()
+    assert p1 == {'A': 1, 'B': 2, 'C': 3, 'D': 4, 'E': 5, 'F': 6}
+
+    class UnhashableScalar:
+        __hash__ = None  # type: ignore[assignment]
+
+    # Unhashable keys in setitem / setdefault and fast path for existing key in setdefault
+    with pytest.raises(TypeError):
+        p1[['G']] = 7
+    with pytest.raises(TypeError):
+        p1[UnhashableScalar()] = 7
+    with pytest.raises(TypeError):
+        p1.setdefault(['G'], 7)
+    with pytest.raises(TypeError):
+        p1.setdefault(UnhashableScalar(), 7)
+    assert p1.setdefault('A', 999) == 1
+
+    pnd = ParamDictND({('A', 'B'): 1}, key_names=['K1', 'K2'], value_name='V')
+    _ = pnd.subset_keys('A', '*')
+    pnd.update({('C', 'D'): 2})
+    assert pnd == {('A', 'B'): 1, ('C', 'D'): 2}
+    pnd.update([(('E', 'F'), 3)])
+    assert pnd == {('A', 'B'): 1, ('C', 'D'): 2, ('E', 'F'): 3}
+    pnd.update()
+    assert pnd == {('A', 'B'): 1, ('C', 'D'): 2, ('E', 'F'): 3}
+
+    pnd_empty = ParamDictND()
+    pnd_empty.update({('X', 'Y', 'Z'): 5})
+    assert pnd_empty._tuplelen == 3
+    del pnd_empty[('X', 'Y', 'Z')]
+    assert pnd_empty._tuplelen is None
+
+    # Overwriting existing keys preserves state without clearing cache
+    pnd[('A', 'B')] = 99
+    assert pnd[('A', 'B')] == 99
+
+
+def test_paramdict_update_err_and_atomicity():
+    p1 = ParamDict1D({'A': 1})
+    with pytest.raises(TypeError):
+        p1.update({'B': 2, ('C', 'D'): 3})
+    assert p1 == {'A': 1}
+    with pytest.raises(TypeError):
+        p1.update({'B': 2, 'C': 'bad'})
+    assert p1 == {'A': 1}
+    with pytest.raises(TypeError):
+        p1.update(ParamDictND({('C', 'D'): 3}))
+
+    pnd = ParamDictND({('A', 'B'): 1})
+    with pytest.raises(TypeError):
+        pnd.update(ParamDict1D({'A': 2}))
+    with pytest.raises(ValueError):
+        pnd.update({('C', 'D'): 2, ('E', 'F', 'G'): 3})
+    assert pnd == {('A', 'B'): 1}
+    with pytest.raises(TypeError):
+        pnd.update({('C', 'D'): 2, 'E': 3})
+    assert pnd == {('A', 'B'): 1}
+    with pytest.raises(TypeError):
+        pnd.update({('C', 'D'): 'bad'})
+    assert pnd == {('A', 'B'): 1}
 
 
 @pytest.mark.parametrize(
@@ -222,3 +297,67 @@ def test_paramdict_update_attrerr(request, _input, other):
 def test_paramdict_fromkeys_attrerr(cls, iterable):
     with pytest.raises(AttributeError):
         cls.fromkeys(iterable)
+
+
+def test_paramdict_or_ior_pass():
+    p1 = ParamDict1D({'A': 1}, key_name='K', value_name='V')
+    merged1 = p1 | {'B': 2}
+    assert isinstance(merged1, ParamDict1D)
+    assert merged1 == {'A': 1, 'B': 2}
+    assert merged1.key_name == 'K'
+    assert merged1.value_name == 'V'
+
+    merged_r = {'Z': 0} | p1
+    assert isinstance(merged_r, ParamDict1D)
+    assert merged_r == {'Z': 0, 'A': 1}
+    assert merged_r.key_name == 'K'
+    assert merged_r.value_name == 'V'
+
+    p1 |= {'C': 3}
+    assert p1 == {'A': 1, 'C': 3}
+
+    pnd = ParamDictND({('A', 'B'): 1}, key_names=['K1', 'K2'], value_name='V')
+    merged_nd = pnd | {('C', 'D'): 2}
+    assert isinstance(merged_nd, ParamDictND)
+    assert merged_nd == {('A', 'B'): 1, ('C', 'D'): 2}
+    assert merged_nd.key_names == ['K1', 'K2']
+    assert merged_nd.value_name == 'V'
+
+    merged_nd_r = {('Y', 'Z'): 0} | pnd
+    assert isinstance(merged_nd_r, ParamDictND)
+    assert merged_nd_r == {('Y', 'Z'): 0, ('A', 'B'): 1}
+    assert merged_nd_r.key_names == ['K1', 'K2']
+
+    pnd |= {('E', 'F'): 3}
+    assert pnd == {('A', 'B'): 1, ('E', 'F'): 3}
+
+
+def test_paramdict_or_ior_err():
+    p1 = ParamDict1D({'A': 1})
+    p2 = ParamDictND({('A', 'B'): 2})
+    p3 = ParamDictND({('A', 'B', 'C'): 3})
+
+    with pytest.raises(TypeError):
+        _ = p1 | p2
+    with pytest.raises(TypeError):
+        _ = p2 | p1
+    with pytest.raises(TypeError):
+        _ = p1 | 123
+    with pytest.raises(TypeError):
+        _ = 123 | p1
+    with pytest.raises(TypeError):
+        p1 |= p2
+    with pytest.raises(TypeError):
+        p1 |= 123
+    with pytest.raises(TypeError):
+        _ = p2 | 123
+    with pytest.raises(TypeError):
+        _ = 123 | p2
+    with pytest.raises(TypeError):
+        p2 |= p1
+    with pytest.raises(TypeError):
+        p2 |= 123
+    with pytest.raises(ValueError):
+        _ = p2 | p3
+    with pytest.raises(ValueError):
+        p2 |= p3

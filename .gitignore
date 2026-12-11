@@ -17,3 +17,6 @@ examples/*/instances
 
 # Gurobi
 gurobi.env
+
+# Agents
+AGENTS.md

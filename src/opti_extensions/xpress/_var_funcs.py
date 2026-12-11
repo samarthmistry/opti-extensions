@@ -7,21 +7,31 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Literal, TypeGuard, overload
+from typing import Any, Literal
 
 import xpress as xp
 
-from .._index_sets import Elem1DT, ElemNDT, IndexSet1D, IndexSetND
-from .._misc_types import _AttrT
-from .._param_dicts import ParamDict1D, ParamDictND, ParamT
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
+from .._param_dicts import ParamDict1D, ParamDictND
+from .._typing import (
+    AttrT,
+    Elem1DT,
+    ElemNDT,
+    ElemNDU,
+    ElemT,
+    LbParamT,
+    ParamT,
+    ThresholdParamT,
+    UbParamT,
+)
 from ._var_dicts import VarDict1D, VarDictND
 
 
 def _paramdictNd_as_attr(
     indexset: IndexSetND[ElemNDT],
-    attr: ParamDictND[ElemNDT, ParamT],
+    attr: ParamDictND[ElemNDU, ParamT],
     attr_type: Literal['lb', 'ub', 'threshold'],
-) -> ParamDictND[ElemNDT, ParamT]:
+) -> ParamDictND[ElemNDU, ParamT]:
     """Use ParamDictND as xpress variable attribute.
 
     Parameters
@@ -44,7 +54,7 @@ def _paramdictNd_as_attr(
     ValueError
         ParamDict keys and indexset have tuple elements of different lengths.
     """
-    if not attr or attr._indexset._tuplelen == indexset._tuplelen:
+    if not attr or attr._tuplelen == indexset._tuplelen:
         return attr
     else:
         raise ValueError(f'{attr_type} keys and indexset have tuple elements of different lengths')
@@ -52,9 +62,9 @@ def _paramdictNd_as_attr(
 
 def _preprocess_attr(
     indexset: IndexSet1D[Elem1DT] | IndexSetND[ElemNDT],
-    attr: _AttrT,
+    attr: AttrT,
     attr_type: Literal['lb', 'ub', 'threshold'],
-) -> _AttrT:
+) -> AttrT:
     """Preprocess xpress variable attribute.
 
     Parameters
@@ -95,28 +105,49 @@ def _preprocess_attr(
         return attr
 
 
-@overload
-def addVariables(  # numpydoc ignore=GL08
+def _add_vars_elemwise(
     problem: xp.problem,
-    indexset: IndexSet1D[Elem1DT],
-    name: str | None = ...,
-    lb: int | float | ParamDict1D[Elem1DT, ParamT] | Mapping[Elem1DT, int | float] = ...,
-    ub: int | float | ParamDict1D[Elem1DT, ParamT] | Mapping[Elem1DT, int | float] = ...,
-    threshold: int | float | ParamDict1D[Elem1DT, ParamT] | Mapping[Elem1DT, int | float] = ...,
-    vartype: int = ...,
-) -> VarDict1D[Elem1DT, xp.var]: ...
+    indexset: IndexSetBase[ElemT],
+    name: str | None,
+    lb: int | float | Mapping[Any, int | float],
+    ub: int | float | Mapping[Any, int | float],
+    threshold: int | float | Mapping[Any, int | float],
+    vartype: int,
+) -> dict[ElemT, xp.var]:
+    """Add variables element-by-element to the xpress problem.
 
+    Parameters
+    ----------
+    problem : xpress.problem
+        Xpress problem.
+    indexset : IndexSetBase
+        Index-set for defining the variables.
+    name : str or None
+        Variable name prefix.
+    lb : int or float or Mapping
+        Lower bound.
+    ub : int or float or Mapping
+        Upper bound.
+    threshold : int or float or Mapping
+        Threshold.
+    vartype : int
+        Variable type.
 
-@overload
-def addVariables(  # numpydoc ignore=GL08
-    problem: xp.problem,
-    indexset: IndexSetND[ElemNDT],
-    name: str | None = ...,
-    lb: int | float | ParamDictND[ElemNDT, ParamT] | Mapping[ElemNDT, int | float] = ...,
-    ub: int | float | ParamDictND[ElemNDT, ParamT] | Mapping[ElemNDT, int | float] = ...,
-    threshold: int | float | ParamDictND[ElemNDT, ParamT] | Mapping[ElemNDT, int | float] = ...,
-    vartype: int = ...,
-) -> VarDictND[ElemNDT, xp.var]: ...
+    Returns
+    -------
+    dict
+        Dictionary mapping elements to xpress variables.
+    """
+    return {
+        elem: problem.addVariable(
+            name=f'{name}({elem})' if name is not None else None,
+            lb=lb if isinstance(lb, int | float) else lb.get(elem, 0),
+            ub=ub if isinstance(ub, int | float) else ub.get(elem, xp.infinity),
+            threshold=(threshold if isinstance(threshold, int | float) else threshold.get(elem, 1)),
+            vartype=vartype,
+        )
+        for elem in indexset
+    }
 
 
 def addVariables(
@@ -125,24 +156,21 @@ def addVariables(
     name: str | None = 'x',
     lb: int
     | float
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[Elem1DT, int | float]
-    | Mapping[ElemNDT, int | float] = 0,
+    | ParamDict1D[Any, LbParamT]
+    | ParamDictND[Any, LbParamT]
+    | Mapping[Any, int | float] = 0,
     ub: int
     | float
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[Elem1DT, int | float]
-    | Mapping[ElemNDT, int | float] = xp.infinity,
+    | ParamDict1D[Any, UbParamT]
+    | ParamDictND[Any, UbParamT]
+    | Mapping[Any, int | float] = xp.infinity,
     threshold: int
     | float
-    | ParamDict1D[Elem1DT, ParamT]
-    | ParamDictND[ElemNDT, ParamT]
-    | Mapping[Elem1DT, int | float]
-    | Mapping[ElemNDT, int | float] = 1,
+    | ParamDict1D[Any, ThresholdParamT]
+    | ParamDictND[Any, ThresholdParamT]
+    | Mapping[Any, int | float] = 1,
     vartype: int = xp.continuous,
-) -> VarDict1D[Elem1DT, xp.var] | VarDictND[ElemNDT, xp.var]:
+) -> VarDict1D[Elem1DT] | VarDictND[ElemNDT]:
     """Create and add multiple variables (corresponding to an index-set) to the xpress problem.
 
     This function extends xpress's `problem.addVariables` method by wrapping it and returning
@@ -164,7 +192,7 @@ def addVariables(
         Lower bound, in one of the following forms:
 
         * A number - if all variables share the same lower bound.
-        * A dict/ParamDict - with keys following the same structute as the index-set elements and
+        * A dict/ParamDict - with keys following the same structure as the index-set elements and
           values representing the lower bound; will fallback to the default for index-set elements
           not found in dict/ParamDict keys.
 
@@ -173,7 +201,7 @@ def addVariables(
         Upper bound, in one of the following forms:
 
         * A number - if all variables share the same upper bound.
-        * A dict/ParamDict - with keys following the same structute as the index-set elements and
+        * A dict/ParamDict - with keys following the same structure as the index-set elements and
           values representing the upper bound; will fallback to the default for index-set elements
           not found in dict/ParamDict keys.
 
@@ -182,13 +210,13 @@ def addVariables(
         Threshold, in one of the following forms:
 
         * A number - if all variables share the same threshold.
-        * A dict/ParamDict - with keys following the same structute as the index-set elements and
+        * A dict/ParamDict - with keys following the same structure as the index-set elements and
           values representing the threshold; will fallback to the default for index-set
           elements not found in dict/ParamDict keys.
 
         Only applies to semi-continuous, semi-integer, and partially integer variables; it must be
         between its lower and its upper bound. Default is ``1``.
-    vartype : int
+    vartype : int, optional
         Variable type, in one of the following forms:
 
         * ``xpress.continuous``
@@ -206,8 +234,12 @@ def addVariables(
 
     Raises
     ------
+    TypeError
+        If `problem` is not an xpress.problem, or `indexset` is neither IndexSet1D nor IndexSetND,
+        or a ParamDict attribute does not match the index-set dimensionality.
     ValueError
-        If the index-set is empty.
+        If the index-set is empty, or a ParamDictND attribute and the index-set have tuple
+        elements of different lengths.
 
     Examples
     --------
@@ -240,88 +272,59 @@ def addVariables(
     """
     if not isinstance(problem, xp.problem):
         raise TypeError('`problem` should be xp.problem')
-    if not isinstance(indexset, IndexSet1D | IndexSetND):
+    if not isinstance(indexset, IndexSet1D) and not isinstance(indexset, IndexSetND):
         raise TypeError('`indexset` should be either IndexSet1D or IndexSetND')
     if not indexset:
         raise ValueError(f'{indexset.__class__.__name__} is empty')
 
-    scalar_lb = isinstance(lb, int | float)
-    scalar_ub = isinstance(ub, int | float)
-    scalar_th = isinstance(threshold, int | float)
-    if scalar_lb and scalar_ub and scalar_th:
-        xp_var_dict = problem.addVariables(
-            indexset, name=name, lb=lb, ub=ub, threshold=threshold, vartype=vartype
-        )
-    else:
-        lb = _preprocess_attr(indexset, lb, 'lb')
-        ub = _preprocess_attr(indexset, ub, 'ub')
-        threshold = _preprocess_attr(indexset, threshold, 'threshold')
-
-        if isinstance(indexset, IndexSet1D):
-
-            def _is_1d_attr(
-                attr: int
-                | float
-                | ParamDict1D[Elem1DT, ParamT]
-                | ParamDictND[ElemNDT, ParamT]
-                | Mapping[Elem1DT, int | float]
-                | Mapping[ElemNDT, int | float],
-            ) -> TypeGuard[
-                int | float | ParamDict1D[Elem1DT, ParamT] | Mapping[Elem1DT, int | float]
-            ]:
-                return True
-
-            if _is_1d_attr(lb) and _is_1d_attr(ub) and _is_1d_attr(threshold):
-                xp_var_dict = {
-                    elem: problem.addVariable(
-                        name=f'{name}({elem})',
-                        lb=lb if isinstance(lb, (int, float)) else lb.get(elem, 0),
-                        ub=ub if isinstance(ub, (int, float)) else ub.get(elem, xp.infinity),
-                        threshold=(
-                            threshold
-                            if isinstance(threshold, (int, float))
-                            else threshold.get(elem, 1)
-                        ),
-                        vartype=vartype,
-                    )
-                    for elem in indexset
-                }
-        else:
-
-            def _is_nd_attr(
-                attr: int
-                | float
-                | ParamDict1D[Elem1DT, ParamT]
-                | ParamDictND[ElemNDT, ParamT]
-                | Mapping[Elem1DT, int | float]
-                | Mapping[ElemNDT, int | float],
-            ) -> TypeGuard[
-                int | float | ParamDictND[ElemNDT, ParamT] | Mapping[ElemNDT, int | float]
-            ]:
-                return True
-
-            if _is_nd_attr(lb) and _is_nd_attr(ub) and _is_nd_attr(threshold):
-                xp_var_dict = {
-                    elem: problem.addVariable(
-                        name=f'{name}({elem})',
-                        lb=lb if isinstance(lb, (int, float)) else lb.get(elem, 0),
-                        ub=ub if isinstance(ub, (int, float)) else ub.get(elem, xp.infinity),
-                        threshold=(
-                            threshold
-                            if isinstance(threshold, (int, float))
-                            else threshold.get(elem, 1)
-                        ),
-                        vartype=vartype,
-                    )
-                    for elem in indexset
-                }
-
     value_name = name if isinstance(name, str) else None
 
-    if isinstance(indexset, IndexSet1D):
-        return VarDict1D._create(
-            xp_var_dict, indexset, problem=problem, vartype=vartype, value_name=value_name
+    if (
+        isinstance(lb, int | float)
+        and isinstance(ub, int | float)
+        and isinstance(threshold, int | float)
+    ):
+        xp_name = '' if name is None else name
+        if isinstance(indexset, IndexSet1D):
+            xp_var_dict_1d = problem.addVariables(
+                indexset, name=xp_name, lb=lb, ub=ub, threshold=threshold, vartype=vartype
+            )
+            return VarDict1D._create(
+                xp_var_dict_1d, indexset, problem=problem, vartype=vartype, value_name=value_name
+            )
+        xp_var_dict_nd = problem.addVariables(
+            indexset, name=xp_name, lb=lb, ub=ub, threshold=threshold, vartype=vartype
         )
+        return VarDictND._create(
+            xp_var_dict_nd, indexset, problem=problem, vartype=vartype, value_name=value_name
+        )
+
+    lb = _preprocess_attr(indexset, lb, 'lb')
+    ub = _preprocess_attr(indexset, ub, 'ub')
+    threshold = _preprocess_attr(indexset, threshold, 'threshold')
+
+    if isinstance(indexset, IndexSet1D):
+        xp_var_dict_1d = _add_vars_elemwise(
+            problem,
+            indexset,
+            name,
+            lb,
+            ub,
+            threshold,
+            vartype,
+        )
+        return VarDict1D._create(
+            xp_var_dict_1d, indexset, problem=problem, vartype=vartype, value_name=value_name
+        )
+    xp_var_dict_nd = _add_vars_elemwise(
+        problem,
+        indexset,
+        name,
+        lb,
+        ub,
+        threshold,
+        vartype,
+    )
     return VarDictND._create(
-        xp_var_dict, indexset, problem=problem, vartype=vartype, value_name=value_name
+        xp_var_dict_nd, indexset, problem=problem, vartype=vartype, value_name=value_name
     )

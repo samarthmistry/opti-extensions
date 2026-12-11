@@ -72,7 +72,7 @@ class Instance(NamedTuple):
     p: int
 
 
-def generate_instance(num_customers: int, num_facilities: int, p: int):
+def generate_instance(num_customers: int, num_facilities: int, p: int) -> Instance:
     customers = list(range(1, num_customers + 1))
     customer_coord = {i: (random.uniform(0, 100), random.uniform(0, 100)) for i in customers}
 
@@ -169,7 +169,8 @@ sol = solve(model, log_output=True)
 # sol = model.solve(log_output=True)
 
 # %%
-sol.display(print_zeros=False)
+if sol is not None:
+    sol.display(print_zeros=False)
 
 # %%
 # Implement with gurobipy
@@ -242,11 +243,12 @@ y = addVariables(prob, indexset=FAC, vartype=xp.binary, name='y')
 # y = prob.addVariables(FAC, vartype=xp.binary, name='y')
 
 # Set objective
+_sense = xp.ObjSense.MINIMIZE if int(xp.__version__.split('.')[0]) >= 10 else xp.minimize
 prob.setObjective(
     cost @ x,
     # Instead of:
     # xp.Sum(cost[i, j] * x[i, j] for i in CUST for j in FAC)
-    sense=xp.minimize,
+    sense=_sense,
 )
 
 # Add constraints
@@ -273,7 +275,7 @@ prob.optimize()
 print(f'var: {"value" :>20}')
 print('-' * 25)
 for vd in (x, y):
-    for k, v in prob.getSolution(vd).items():
+    for k, v in prob.getSolution(dict(vd)).items():
         if abs(v) > 1e-6:
             name = f'{vd.value_name}[{k}]:'
             print(f'{name:<15}  {v :>8.4f}')

@@ -79,6 +79,12 @@ def test_subset_keys_after_clear(paramdictNd_cmb2):
         paramdictNd_cmb2.subset_keys(0, '*')
 
 
+def test_subset_keys_returns_copy_isolated_from_cache(paramdictNd_cmb2):
+    keys = paramdictNd_cmb2.subset_keys(0, '*')
+    keys.append((99, 99))
+    assert paramdictNd_cmb2.subset_keys(0, '*') == [(0, 0), (0, 1)]
+
+
 @pytest.mark.parametrize(
     '_input, values, expected',
     [

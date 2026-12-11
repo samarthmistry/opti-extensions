@@ -53,12 +53,18 @@ def test_paramdict_setitem_pass(request, _input, index, value, expected):
     '_input, index, value, err',
     [
         ('paramdict1d_pop2', ('Y', 'Z'), 9, TypeError),
+        ('paramdict1d_pop2', ['Y', 'Z'], 9, TypeError),
         ('paramdict1d_pop2', {'X', 'Y', 'Z'}, 9, TypeError),
         ('paramdictNd_pop2', 'Z', 9, TypeError),
+        ('paramdictNd_pop2', ['Y', 'Z'], 9, TypeError),
         ('paramdictNd_pop2', {'X', 'Y', 'Z'}, 9, TypeError),
         ('paramdictNd_pop2', int, 9, TypeError),
+        ('paramdictNd_pop2', ((0, 1), 'A'), 9, TypeError),
+        ('paramdictNd_pop2', ([0, 1], 'A'), 9, TypeError),
         ('paramdictNd_pop2', ('X', 'Y', 'Z'), 9, ValueError),
         ('paramdictNd_pop2', ('X',), 9, ValueError),
+        ('paramdictNd_emp', ('X',), 9, ValueError),
+        ('paramdictNd_emp', (), 9, ValueError),
     ],
 )
 def test_paramdict_setitem_idxset_err(request, _input, index, value, err):
@@ -71,7 +77,7 @@ def test_paramdict_setitem_idxset_err(request, _input, index, value, err):
     '_input, index',
     [('paramdict1d_pop2', 'Z'), ('paramdictNd_pop2', ('Y', 'Z'))],
 )
-@pytest.mark.parametrize('value', ['DEF', [1, 2, 3], (1, 2, 3), {1, 2, 3}])
+@pytest.mark.parametrize('value', ['DEF', True, False, [1, 2, 3], (1, 2, 3), {1, 2, 3}])
 def test_paramdict_setitem_val_typerr(request, _input, index, value):
     input = request.getfixturevalue(_input)
     with pytest.raises(TypeError):

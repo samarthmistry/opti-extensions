@@ -1,3 +1,5 @@
+"""Configuration file for the Sphinx documentation builder."""
+
 # Configuration file for the Sphinx documentation builder.
 
 # For the full list of built-in configuration values, see the documentation:
@@ -121,13 +123,10 @@ numpydoc_validation_exclude = {
 }
 numpydoc_validation_overrides = {
     'PR01': [
-        '^Not supported by ',  # _param_dicts.ParamDictBase.update, .fromkeys
-        #                      # _var_dicts.VarDictBase.pop, setdefault, .update, .fromkeys
         '^Solve a DOcplex model ',  # _model_funcs.solve
+        '^Custom mappings to define .* variables with ',  # non-instantiable VarDict classes
     ],
     'PR02': [
-        '^Not supported by ',  # _param_dicts.ParamDictBase.update, .fromkeys
-        #                      # _var_dicts.VarDictBase.pop, setdefault, .update, .fromkeys
         '^Solve a DOcplex model ',  # _model_funcs.solve
     ],
     'SS05': [
@@ -142,7 +141,21 @@ numpydoc_validation_overrides = {
 
 
 def linkcode_resolve(domain, info) -> str | None:
-    """Determine the URL corresponding to Python object."""
+    """
+    Determine the URL corresponding to Python object.
+
+    Parameters
+    ----------
+    domain : str
+        Sphinx domain of the object; only ``'py'`` is supported.
+    info : dict
+        Mapping with the ``'module'`` and ``'fullname'`` of the object.
+
+    Returns
+    -------
+    str or None
+        URL of the object's source on GitHub, or ``None`` if it cannot be resolved.
+    """
     if domain != 'py':
         return None
 
@@ -192,21 +205,34 @@ def linkcode_resolve(domain, info) -> str | None:
 
 
 def autodoc_skip_member(app, what, name, obj, skip, options):
+    """
+    Skip documenting selected inherited members.
+
+    Parameters
+    ----------
+    app : sphinx.application.Sphinx
+        Sphinx application.
+    what : str
+        Type of the object.
+    name : str
+        Fully qualified name of the object.
+    obj : object
+        The object itself.
+    skip : bool
+        Whether autodoc would skip the member by default.
+    options : object
+        Directive options for autodoc.
+
+    Returns
+    -------
+    bool or None
+        ``True`` to skip the member, ``None`` to defer to the default behavior.
+    """
     # Ref: https://stackoverflow.com/a/21449475/
     to_skip = (
-        ('dict', 'keys'),
-        ('dict', 'values'),
-        ('dict', 'items'),
-        ('ParamDictBase', 'copy'),
-        ('ParamDictBase', 'update'),
-        ('ParamDictBase', 'fromkeys'),
-        ('VarDictBase', 'clear'),
-        ('VarDictBase', 'copy'),
-        ('VarDictBase', 'pop'),
-        ('VarDictBase', 'popitem'),
-        ('VarDictBase', 'setdefault'),
-        ('VarDictBase', 'update'),
-        ('VarDictBase', 'fromkeys'),
+        ('DictBaseMixin', 'keys'),
+        ('DictBaseMixin', 'values'),
+        ('DictBaseMixin', 'items'),
     )
 
     skip = False
@@ -219,6 +245,31 @@ def autodoc_skip_member(app, what, name, obj, skip, options):
 
 
 def autodoc_process_signature(app, what, name, obj, options, signature, return_annotation):
+    """
+    Blank out the constructor signature of ``VarDict`` classes.
+
+    Parameters
+    ----------
+    app : sphinx.application.Sphinx
+        Sphinx application.
+    what : str
+        Type of the object.
+    name : str
+        Fully qualified name of the object.
+    obj : object
+        The object itself.
+    options : object
+        Directive options for autodoc.
+    signature : str
+        Signature of the object.
+    return_annotation : str
+        Return annotation of the object.
+
+    Returns
+    -------
+    tuple
+        The (possibly overridden) ``signature`` and ``return_annotation``.
+    """
     # Override constructor signature for VarDict classes to show up as blank as they are not exposed
     # in the public API
     if what == 'class':
@@ -228,6 +279,24 @@ def autodoc_process_signature(app, what, name, obj, options, signature, return_a
 
 
 def autodoc_override_docstring(app, what, name, obj, options, lines):
+    """
+    Replace the docstring of ``VarDict`` classes with a not-instantiable notice.
+
+    Parameters
+    ----------
+    app : sphinx.application.Sphinx
+        Sphinx application.
+    what : str
+        Type of the object.
+    name : str
+        Fully qualified name of the object.
+    obj : object
+        The object itself.
+    options : object
+        Directive options for autodoc.
+    lines : list[str]
+        Docstring lines; modified in place.
+    """
     # Override constructor docstring for VarDict classes with a message as they are not exposed in
     # the public API
     if what == 'class':
@@ -249,6 +318,14 @@ def autodoc_override_docstring(app, what, name, obj, options, lines):
 
 
 def setup(app):
+    """
+    Register the Sphinx event handlers.
+
+    Parameters
+    ----------
+    app : sphinx.application.Sphinx
+        Sphinx application.
+    """
     app.connect('autodoc-skip-member', autodoc_skip_member)
     app.connect('autodoc-process-signature', autodoc_process_signature)
     app.connect('autodoc-process-docstring', autodoc_override_docstring)

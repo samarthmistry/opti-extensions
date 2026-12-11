@@ -175,11 +175,13 @@ print(df_fcost)
 # Index-sets
 # ^^^^^^^^^^
 
-ORIG = df_supply.index.opti.to_indexset()
+from opti_extensions import IndexSet1D
 
-DEST = df_demand.index.opti.to_indexset()
+ORIG = IndexSet1D.from_index(df_supply.index)
 
-PROD = df_supply.columns.opti.to_indexset()
+DEST = IndexSet1D.from_index(df_demand.index)
+
+PROD = IndexSet1D.from_index(df_supply.columns)
 
 # %%
 # Parameters
@@ -272,7 +274,8 @@ sol = solve(model, log_output=True)
 # sol = model.solve(log_output=True)
 
 # %%
-sol.display(print_zeros=False)
+if sol is not None:
+    sol.display(print_zeros=False)
 
 # %%
 # Implement with gurobipy
@@ -393,6 +396,7 @@ use = addVariables(
 # )
 
 # Set objective
+_sense = xp.ObjSense.MINIMIZE if int(xp.__version__.split('.')[0]) >= 10 else xp.minimize
 prob.setObjective(
     vcost @ trans + fcost @ use,
     # Instead of:
@@ -404,7 +408,7 @@ prob.setObjective(
     #     fcost[i, j] * use[i, j]
     #     for i in ORIG for j in DEST
     # )
-    sense=xp.minimize,
+    sense=_sense,
 )
 
 # Add constraints
@@ -434,7 +438,7 @@ prob.optimize()
 print(f'var: {"value" :>20}')
 print('-' * 25)
 for vd in (trans, use):
-    for k, v in prob.getSolution(vd).items():
+    for k, v in prob.getSolution(dict(vd)).items():
         if abs(v) > 1e-6:
             name = f'{vd.value_name}[{k}]:'
             print(f'{name:<15}  {v :>8.4f}')

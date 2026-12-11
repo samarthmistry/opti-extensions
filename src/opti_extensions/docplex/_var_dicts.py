@@ -6,48 +6,67 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from collections.abc import Hashable, Mapping
+from typing import Any, Literal, cast, final
 
+import docplex.mp.dvar as _dvar
 from docplex.mp.dvar import Var
 from docplex.mp.linear import LinearExpr, ZeroExpr
 from docplex.mp.model import Model
 from docplex.mp.quad import QuadExpr
 from docplex.mp.vartype import VarType
+from typing_extensions import Never, Unpack, deprecated
 
-from .._dict_mixins import Dict1DMixin, DictNDMixin
-from .._index_sets import Elem1DT, ElemNDT, ElemT, IndexSet1D, IndexSetBase, IndexSetND
-from .._param_dicts import ParamDict1D, ParamDictND, ParamT
-from .._var_dict_base import VarDictBase, _validate_for_dot_1d, _validate_for_dot_Nd
+from .._dict_mixins import Dict1DMixin
+from .._index_sets import IndexSet1D, IndexSetBase, IndexSetND
+from .._param_dicts import ParamDict1D, ParamDictND
+from .._typing import (
+    Elem1DT,
+    ElemNDT,
+    ElemT,
+    ParamT,
+    Ts,
+)
+from .._var_dict_base import (
+    VarDictBase,
+    VarDictNDMixin,
+    _iter_dot_pairs,
+    _validate_for_dot_1d,
+    _validate_for_dot_Nd,
+)
 
-if TYPE_CHECKING:
-    from .._misc_types import MinimalRepresentationPrinter
 
-VarT = TypeVar('VarT', bound=Var)
-
-
-class VarDictCore(VarDictBase[ElemT, VarT]):
-    """Base class for custom subclasses of `dict` to define DOcplex model variables.
+class VarDictCore(VarDictBase[ElemT, _dvar.Var]):
+    """Base class for custom mappings to define DOcplex model variables.
 
     Provides runtime type checks to ensure variables are `docplex.mp.dvar.Var` objects.
 
     Parameters
     ----------
-    docpx_var_dict : dict
-        Dictionary of variable objects associated with the DOcplex model.
+    docpx_var_dict : dict or VarDict
+        Mapping of variable objects associated with the DOcplex model.
     indexset : IndexSetBase
-        Keys of dictionary encapsulated in an IndexSet.
+        Keys of mapping encapsulated in an IndexSet.
     model : docplex.mp.model.Model
         DOcplex model associated with the variable objects.
     vartype : docplex.mp.vartype.VarType
         Type corresponding to the variable objects.
+
+    Raises
+    ------
+    TypeError
+        If `docpx_var_dict` is not a dict or VarDict, or if any value is not a
+        `docplex.mp.dvar.Var` object.
+    ValueError
+        If `docpx_var_dict` is empty, or if the elements of `indexset` and the keys of
+        `docpx_var_dict` are not the same.
     """
 
     __slots__ = ('_model', '_vartype')
 
     def __init__(
         self,
-        docpx_var_dict: dict[ElemT, VarT],
+        docpx_var_dict: Mapping[ElemT, Var],
         /,
         *,
         indexset: IndexSetBase[ElemT],
@@ -82,15 +101,24 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
         return self._vartype
 
     @staticmethod
-    def _validate_docpx_var_dict(docpx_var_dict: dict[ElemT, VarT]) -> None:
-        """Validate that the input is a populated dict of DOcplex variables.
+    def _validate_docpx_var_dict(docpx_var_dict: Mapping[ElemT, Var]) -> None:
+        """Validate that the input is a populated dict or VarDict of DOcplex variables.
 
         Parameters
         ----------
-        docpx_var_dict : dict
-            Input dictionary for VarDict.
+        docpx_var_dict : dict or VarDict
+            Input mapping for VarDict.
+
+        Raises
+        ------
+        TypeError
+            If the input is not a dict or VarDict.
+        ValueError
+            If the input is empty.
+        TypeError
+            If any of the values is not a `docplex.mp.dvar.Var` object.
         """
-        if not isinstance(docpx_var_dict, dict):
+        if not isinstance(docpx_var_dict, (dict, VarDictBase)):
             raise TypeError('input should be a dict')
         if not docpx_var_dict:
             raise ValueError('dict should be populated')
@@ -98,55 +126,24 @@ class VarDictCore(VarDictBase[ElemT, VarT]):
             raise TypeError('dict values should be docplex.mp.dvar.Var objects')
 
 
-class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
-    """Custom subclasses of `dict` to define DOcplex model variables with 1-dim scalar keys.
+@final
+class VarDict1D(VarDictCore[Elem1DT], Dict1DMixin[Elem1DT, _dvar.Var]):
+    """Custom mappings to define DOcplex model variables with 1-dim scalar keys.
 
-    Parameters
-    ----------
-    docpx_var_dict : dict
-        Dictionary of variable objects from docplex.
-    indexset : IndexSet1D
-        Keys of dictionary encapsulated in IndexSet1D.
-    model : docplex.mp.model.Model
-        DOcplex model associated with the variable objects.
-    vartype : docplex.mp.vartype.VarType
-        DOcplex VarType corresponding to the variable objects.
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDict1D`` is built through
+    :func:`opti_extensions.docplex.add_variables`.
     """
-
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSet1D
-    #     Index-set of keys.
 
     __slots__ = ('_key_name', '_value_name')
 
-    def __init__(
-        self,
-        docpx_var_dict: dict[Elem1DT, VarT],
-        indexset: IndexSet1D[Elem1DT],
-        /,
-        *,
-        model: Model,
-        vartype: VarType,
-        value_name: str | None = None,
-    ) -> None:
-        self.key_name = indexset.name
-        self.value_name = value_name
-
-        super().__init__(docpx_var_dict, indexset=indexset, model=model, vartype=vartype)
-
-    def __new__(
-        cls,
-        docpx_var_dict: dict[Elem1DT, VarT],
-        indexset: IndexSet1D[Elem1DT],
-        /,
-        *,
-        model: Model,
-        vartype: VarType,
-        value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    @deprecated(
+        'This class is not meant to be instantiated; VarDict1D is built through the '
+        'opti_extensions.docplex.add_variables function',
+        category=None,
+    )
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDict1D[Elem1DT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDict1D is built through the '
             'opti_extensions.docplex.add_variables function'
@@ -155,32 +152,24 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
     @classmethod
     def _create(
         cls,
-        docpx_var_dict: dict[Elem1DT, VarT],
+        docpx_var_dict: Mapping[Elem1DT, Var],
         indexset: IndexSet1D[Elem1DT],
         /,
         *,
         model: Model,
         vartype: VarType,
         value_name: str | None = None,
-    ) -> VarDict1D[Elem1DT, VarT]:
+    ) -> VarDict1D[Elem1DT]:
         # Private method to construct VarDict1D
-        instance = super().__new__(cls)
-        cls.__init__(
-            instance, docpx_var_dict, indexset, model=model, vartype=vartype, value_name=value_name
+        instance = object.__new__(cls)
+        instance.key_name = indexset.name
+        instance.value_name = value_name
+        VarDictCore[Elem1DT].__init__(
+            instance, docpx_var_dict, indexset=indexset, model=model, vartype=vartype
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self, key: Elem1DT) -> VarT | Literal[0]:
+    def lookup(self, key: Elem1DT) -> Var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -215,7 +204,7 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         >>> node_select.lookup('Z')
         0
         """
-        return super().get(key, 0)
+        return super().lookup(key)
 
     def sum(self) -> LinearExpr:
         """Sum all variables in an expression.
@@ -245,7 +234,9 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         >>> node_select.sum()
         docplex.mp.LinearExpr(node-select_A+node-select_B+node-select_C)
         """
-        return self.model.sum_vars_all_different(self.values())
+        # Non-empty VarDict1D guarantees LinearExpr (never ZeroExpr), which Pyrefly
+        # infers from docplex source
+        return cast('LinearExpr', self.model.sum_vars_all_different(self.values()))
 
     def sum_squares(self) -> QuadExpr:
         """Sum squares of all variables in an expression.
@@ -275,16 +266,17 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         >>> node_select.sum_squares()
         docplex.mp.quad.QuadExpr(node-select_A^2+node-select_B^2+node-select_C^2)
         """
-        return self.model.sumsq(self.values())
+        res: QuadExpr = self.model.sumsq(self.values())
+        return res
 
-    def dot(self, paramdict: ParamDict1D[Elem1DT, ParamT]) -> LinearExpr | ZeroExpr:
+    def dot(self, paramdict: ParamDict1D[Any, ParamT]) -> LinearExpr | ZeroExpr:
         """Sum the products of variables with corresponding coef from ParamDict1D, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDict1D.
+        Skips keys not found in the ParamDict1D (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          model.sum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          model.sum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -298,7 +290,7 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDict1D.
+            If the paramdict is not an instance of ParamDict1D.
 
         Notes
         -----
@@ -340,62 +332,40 @@ class VarDict1D(VarDictCore[Elem1DT, VarT], Dict1DMixin[Elem1DT, VarT]):
         docplex.mp.LinearExpr(100node-select_A+200node-select_B)
         """
         _validate_for_dot_1d(paramdict)
-        return self.model.sum(paramdict.get(k, 0) * v for k, v in self.items())
+        res: LinearExpr | ZeroExpr = self.model.sum(
+            c * v for c, v in _iter_dot_pairs(self._data, paramdict._data)
+        )
+        return res
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> LinearExpr | ZeroExpr:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDict1D[Any, ParamT]) -> LinearExpr | ZeroExpr:
+        if not isinstance(paramdict, ParamDict1D):
+            return NotImplemented
+        return self.dot(paramdict)
 
 
-class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
-    """Custom subclasses of `dict` to define DOcplex model variables with N-dim tuple keys.
+@final
+class VarDictND(VarDictCore[ElemNDT], VarDictNDMixin[ElemNDT, _dvar.Var]):
+    """Custom mappings to define DOcplex model variables with N-dim tuple keys.
 
-    Parameters
-    ----------
-    docpx_var_dict : dict
-        Dictionary of variable objects from docplex.
-    indexset : IndexSetND
-        Keys of dictionary encapsulated in IndexSetND.
-    model : docplex.mp.model.Model
-        DOcplex model associated with the variable objects.
-    vartype : docplex.mp.vartype.VarType
-        DOcplex VarType corresponding to the variable objects.
-    value_name : str, optional
-        Name to refer to variables - not used internally, and solely for user reference.
+    Notes
+    -----
+    This class is not meant to be instantiated directly; ``VarDictND`` is built through
+    :func:`opti_extensions.docplex.add_variables`.
     """
 
-    # Private attributes
-    # ------------------
-    # _indexset : IndexSetND
-    #     Index-set of keys.
+    __slots__ = ('_key_names', '_value_name', '_tuplelen', '_index_groups', '_value_groups')
 
-    __slots__ = ('_key_names', '_value_name')
-
-    def __init__(
-        self,
-        docpx_var_dict: dict[ElemNDT, VarT],
-        indexset: IndexSetND[ElemNDT],
-        /,
-        *,
-        model: Model,
-        vartype: VarType,
-        value_name: str | None = None,
-    ) -> None:
-        self.key_names = indexset.names
-        self.value_name = value_name
-
-        super().__init__(docpx_var_dict, indexset=indexset, model=model, vartype=vartype)
-
-    def __new__(
-        cls,
-        docpx_var_dict: dict[ElemNDT, VarT],
-        indexset: IndexSetND[ElemNDT],
-        /,
-        *,
-        model: Model,
-        vartype: VarType,
-        value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    @deprecated(
+        'This class is not meant to be instantiated; VarDictND is built through the '
+        'opti_extensions.docplex.add_variables function',
+        category=None,
+    )
+    def __new__(cls, _disallow: Never, /, *args: Never, **kwargs: Never) -> VarDictND[ElemNDT]:
         raise TypeError(
             'This class is not meant to be instantiated; VarDictND is built through the '
             'opti_extensions.docplex.add_variables function'
@@ -404,32 +374,27 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
     @classmethod
     def _create(
         cls,
-        docpx_var_dict: dict[ElemNDT, VarT],
+        docpx_var_dict: Mapping[ElemNDT, Var],
         indexset: IndexSetND[ElemNDT],
         /,
         *,
         model: Model,
         vartype: VarType,
         value_name: str | None = None,
-    ) -> VarDictND[ElemNDT, VarT]:
+    ) -> VarDictND[ElemNDT]:
         # Private method to construct VarDictND
-        instance = super().__new__(cls)
-        cls.__init__(
-            instance, docpx_var_dict, indexset, model=model, vartype=vartype, value_name=value_name
+        instance = object.__new__(cls)
+        instance.key_names = indexset.names
+        instance.value_name = value_name
+        instance._tuplelen = indexset._tuplelen
+        instance._index_groups = {}
+        instance._value_groups = {}
+        VarDictCore[ElemNDT].__init__(
+            instance, docpx_var_dict, indexset=indexset, model=model, vartype=vartype
         )
         return instance
 
-    def __repr__(self) -> str:
-        # Printable string representation.
-        return f'{self._get_repr_header()}\n{super().__repr__()}'
-
-    def _repr_pretty_(self, p: MinimalRepresentationPrinter, cycle: bool) -> None:
-        # Pretty repr for IPython.
-        # https://ipython.readthedocs.io/en/stable/api/generated/IPython.lib.pretty.html#extending
-        p.text(f'{self._get_repr_header()}\n')
-        p.pretty(dict(self))
-
-    def lookup(self, *key: Any) -> VarT | Literal[0]:
+    def lookup(self: VarDictND[tuple[Unpack[Ts]]], *key: Unpack[Ts]) -> Var | Literal[0]:
         """Get the variable for the specified key, or zero if it is not found.
 
         Parameters
@@ -439,6 +404,13 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         Returns
         -------
         docplex.mp.dvar.Var or ``0``
+
+        Raises
+        ------
+        TypeError
+            If the key includes non-scalar(s).
+        ValueError
+            If the key length is not the same as that of N-dim tuple keys.
 
         Examples
         --------
@@ -464,13 +436,9 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         >>> arc_flow.lookup('X', 'Y')
         0
         """
-        if any((isinstance(k, Iterable) and not isinstance(k, str)) for k in key):
-            raise TypeError('lookup key must be scalars (no iterables except string)')
-        if len(key) != self._indexset._tuplelen:
-            raise ValueError('lookup key length must be the same as that of N-dim tuple keys')
-        return super().get(cast('ElemNDT', key), 0)
+        return VarDictNDMixin[tuple[Unpack[Ts]], _dvar.Var].lookup(self, *key)
 
-    def sum(self, *pattern: Any) -> LinearExpr | ZeroExpr:
+    def sum(self, *pattern: Hashable) -> LinearExpr | ZeroExpr:
         """Sum all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -525,10 +493,15 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         docplex.mp.ZeroExpr()
         """
         if pattern:
-            return self.model.sum_vars_all_different(self.subset_values(*pattern))
-        return self.model.sum_vars_all_different(self.values())
+            res_sub: LinearExpr | ZeroExpr = self.model.sum_vars_all_different(
+                self._get_matched_values(*pattern)
+            )
+            return res_sub
 
-    def sum_squares(self, *pattern: Any) -> QuadExpr | ZeroExpr:
+        res: LinearExpr | ZeroExpr = self.model.sum_vars_all_different(self.values())
+        return res
+
+    def sum_squares(self, *pattern: Hashable) -> QuadExpr | ZeroExpr:
         """Sum squares of all variables, or a subset based on wildcard pattern, in an expression.
 
         Parameters
@@ -583,17 +556,20 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         docplex.mp.ZeroExpr()
         """
         if pattern:
-            return self.model.sumsq(self.subset_values(*pattern))
-        return self.model.sumsq(self.values())
+            res_sub: QuadExpr | ZeroExpr = self.model.sumsq(self._get_matched_values(*pattern))
+            return res_sub
 
-    def dot(self, paramdict: ParamDictND[ElemNDT, ParamT]) -> LinearExpr | ZeroExpr:
+        res: QuadExpr = self.model.sumsq(self.values())
+        return res
+
+    def dot(self, paramdict: ParamDictND[Any, ParamT]) -> LinearExpr | ZeroExpr:
         """Sum the products of variables with corresponding coef from ParamDictND, in an expression.
 
-        Assumes the coef to be zero if not found in the ParamDictND.
+        Skips keys not found in the ParamDictND (effectively treating missing coefs as zero).
 
         Equivalent to::
 
-          model.sum(paramdict.get(k, 0) * v for k, v in vardict.items())
+          model.sum(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
         Parameters
         ----------
@@ -608,7 +584,7 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         Raises
         ------
         TypeError
-            If the paramdict is not as instance of ParamDictND.
+            If the paramdict is not an instance of ParamDictND.
         ValueError
             If the paramdict does not have tuple keys of same length as VarDictND.
 
@@ -651,9 +627,18 @@ class VarDictND(VarDictCore[ElemNDT, VarT], DictNDMixin[ElemNDT, VarT]):
         >>> arc_flow @ cost
         docplex.mp.LinearExpr(10arc-flow_A_B+20arc-flow_B_C)
         """
-        _validate_for_dot_Nd(self._indexset, paramdict)
-        return self.model.sum(paramdict.get(k, 0) * v for k, v in self.items())
+        _validate_for_dot_Nd(self._tuplelen, paramdict)
+        res: LinearExpr | ZeroExpr = self.model.sum(
+            c * v for c, v in _iter_dot_pairs(self._data, paramdict._data)
+        )
+        return res
 
-    __matmul__ = dot
+    def __matmul__(self, paramdict: ParamDictND[Any, ParamT]) -> LinearExpr | ZeroExpr:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)
 
-    __rmatmul__ = dot
+    def __rmatmul__(self, paramdict: ParamDictND[Any, ParamT]) -> LinearExpr | ZeroExpr:
+        if not isinstance(paramdict, ParamDictND):
+            return NotImplemented
+        return self.dot(paramdict)

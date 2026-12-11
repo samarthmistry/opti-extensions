@@ -215,7 +215,8 @@ sol = solve(model, log_output=True)
 # sol = model.solve(log_output=True)
 
 # %%
-sol.display(print_zeros=False)
+if sol is not None:
+    sol.display(print_zeros=False)
 
 # %%
 # Implement with gurobipy
@@ -276,11 +277,12 @@ buy = addVariables(prob, indexset=FOOD, vartype=xp.continuous, lb=f_min, ub=f_ma
 # }
 
 # Set objective
+_sense = xp.ObjSense.MINIMIZE if int(xp.__version__.split('.')[0]) >= 10 else xp.minimize
 prob.setObjective(
     cost @ buy,
     # Instead of:
     # xp.Sum(cost[j] * buy[j] for j in FOOD)
-    sense=xp.minimize,
+    sense=_sense,
 )
 
 # Add constraints
@@ -299,7 +301,7 @@ prob.optimize()
 # %%
 print(f'var: {"value" :>20}')
 print('-' * 25)
-for k, v in prob.getSolution(buy).items():
+for k, v in prob.getSolution(dict(buy)).items():
     if abs(v) > 1e-6:
         name = f'{buy.value_name}[{k}]:'
         print(f'{name:<15}  {v :>8.4f}')

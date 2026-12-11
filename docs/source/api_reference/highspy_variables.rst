@@ -17,7 +17,7 @@ Add variables
 VarDict1D
 =========
 
-Custom subclass of `dict` to store highspy model variables with 1-dim scalar keys.
+Custom mapping to store highspy model variables with 1-dim scalar keys.
 
 .. autosummary::
    :toctree: ../auto_api/
@@ -57,6 +57,7 @@ Mapping operations
 
    VarDict1D.get
    VarDict1D.lookup
+   VarDict1D.to_indexset
 
 Views
 -----
@@ -67,7 +68,7 @@ Views
 VarDictND
 =========
 
-Custom subclass of `dict` to store highspy model variables with N-dim tuple keys.
+Custom mapping to store highspy model variables with N-dim tuple keys.
 
 .. autosummary::
    :toctree: ../auto_api/
@@ -107,6 +108,7 @@ Mapping operations
 
    VarDictND.get
    VarDictND.lookup
+   VarDictND.to_indexset
 
 Efficient subset selection
 --------------------------

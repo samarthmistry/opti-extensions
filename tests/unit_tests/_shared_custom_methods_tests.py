@@ -95,16 +95,22 @@ def test_vardictNd_sum_partial_valerr(model, add_vars_fn, add_vars_kwargs, index
 # ---- dot product tests ----
 
 DOT_PASS_CASES = [
+    (IndexSet1D(['A', 'B', 'C']), ParamDict1D()),
     (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'A': 1, 'B': 2, 'C': 3})),
     (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'A': 1, 'B': 2})),
+    (IndexSet1D(['A', 'B']), ParamDict1D({'A': 1, 'B': 2, 'C': 3})),
+    (IndexSet1D(['A', 'B']), ParamDict1D({'C': 3, 'D': 4})),
     (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'A': 1, 'B': 2, 'X': 9})),
     (IndexSet1D(['A', 'B', 'C']), ParamDict1D({'X': 9})),
     (IndexSet1D(range(3)), ParamDict1D({0: 0, 1: 10, 2: 20})),
     (IndexSet1D(range(3)), ParamDict1D({0: 0, 1: 10})),
     (IndexSet1D(range(3)), ParamDict1D({0: 0, 1: 10, 9: 90})),
     (IndexSet1D(range(3)), ParamDict1D({9: 90})),
+    (IndexSetND(range(2), range(2)), ParamDictND()),
     (IndexSetND(range(2), range(2)), ParamDictND({(0, 0): 0, (0, 1): 1, (1, 0): 1, (1, 1): 2})),
     (IndexSetND(range(2), range(2)), ParamDictND({(0, 0): 0, (0, 1): 1, (1, 0): 1})),
+    (IndexSetND([0], [0, 1]), ParamDictND({(0, 0): 1, (0, 1): 2, (1, 0): 3, (1, 1): 4})),
+    (IndexSetND([0], [0, 1]), ParamDictND({(1, 0): 3, (1, 1): 4})),
     (IndexSetND(range(2), range(2)), ParamDictND({(0, 0): 0, (0, 1): 1, (1, 0): 1, (9, 9): 9})),
     (IndexSetND(range(2), range(2)), ParamDictND({(9, 9): 9})),
     (
@@ -123,7 +129,10 @@ DOT_PASS_CASES = [
 @pytest.mark.parametrize('indexset, paramdict', DOT_PASS_CASES)
 def test_vardict_dot_pass(model, add_vars_fn, add_vars_kwargs, sum_fn, indexset, paramdict):
     vardict = add_vars_fn(model, indexset, **add_vars_kwargs)
-    res = sum_fn(paramdict.get(k, 0) * v for k, v in vardict.items())
+    if len(paramdict) <= len(vardict):
+        res = sum_fn(c * vardict[k] for k, c in paramdict.items() if k in vardict)
+    else:
+        res = sum_fn(paramdict[k] * v for k, v in vardict.items() if k in paramdict)
 
     assert str(vardict.dot(paramdict)) == str(res)
     assert str(paramdict @ vardict) == str(res)
@@ -178,6 +187,33 @@ def test_vardictND_typ_err(model, add_vars_fn, add_vars_kwargs_nd, other):
         other @ vardict
     with pytest.raises(TypeError):
         vardict @ other
+
+
+def test_vardict_matmul_custom_fallback(model, add_vars_fn, add_vars_kwargs):
+    class CustomMatmul:
+        def __rmatmul__(self, other):
+            return 'rmatmul-handled'
+
+        def __matmul__(self, other):
+            return 'matmul-handled'
+
+    v1 = add_vars_fn(model, IndexSet1D(['A', 'B']), **add_vars_kwargs)
+    v2 = add_vars_fn(model, IndexSetND(['A', 'B'], range(2)), **add_vars_kwargs)
+    custom = CustomMatmul()
+    assert (v1 @ custom) == 'rmatmul-handled'
+    assert (custom @ v1) == 'matmul-handled'
+    assert (v2 @ custom) == 'rmatmul-handled'
+    assert (custom @ v2) == 'matmul-handled'
+
+
+def test_vardictNd_value_groups_cache_and_copy_isolation(model, add_vars_fn, add_vars_kwargs):
+    v = add_vars_fn(model, IndexSetND(['A', 'B'], range(2)), **add_vars_kwargs)
+    assert v._value_groups == {}
+    sub = v.subset_values('A', '*')
+    assert len(sub) == 2
+    assert (0,) in v._value_groups
+    sub.clear()
+    assert len(v.subset_values('A', '*')) == 2
 
 
 @pytest.mark.parametrize('other', DOT_ND_VALERR_CASES)

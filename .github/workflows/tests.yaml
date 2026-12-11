@@ -23,7 +23,7 @@ jobs:
         id: changed-py-files
         run: |
           git fetch origin main
-          if git diff --name-only origin/main HEAD | grep -qE '\.py$|^pyproject\.toml$'; then
+          if git diff --name-only origin/main HEAD | grep -qE '\.pyi?$|^pyproject\.toml$'; then
             echo "any_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "any_changed=false" >> "$GITHUB_OUTPUT"
@@ -82,13 +82,13 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         group:
           - name: cplex
-            envs: cpx2010,cpx2210,cpx2211,cpx2212
+            envs: cpx2010,cpx2210,cpx2211,cpx2212,cpx2220
           - name: gurobi
-            envs: grb12,grb13
+            envs: grb13,grb14
           - name: xpress
-            envs: xprs94,xprs95,xprs96,xprs97,xprs98
+            envs: xprs94,xprs95,xprs96,xprs97,xprs98,xprs99,xprs100
           - name: highs
-            envs: highs111,highs112,highs113,highs114
+            envs: highs111,highs112,highs113,highs114,highs115,highs116
       fail-fast: false
 
     steps:
